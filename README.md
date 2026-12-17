@@ -1,4 +1,16 @@
-# Movilador · Lanzador de versiones de LyXel
+# Alex Mobile · DevAlexzin
+
+Controla tu Android por USB o Wi-Fi en Windows 10 y 11. Incluye perfiles, ajustes de vídeo y audio y asignación de teclas a gestos.
+
+**[Descargar instalador de Windows](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile-Setup.exe)** · [Ejecutable portátil](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile.exe) · [Guía y pruebas](AlexMobile/README.md) · [SHA-256](AlexMobile/SHA256SUMS.txt)
+
+Primera versión de prueba sin firma digital. Al abrirla pulsa **Instalar scrcpy + ADB**. Se necesita Internet para descargar el motor oficial.
+
+![Inicio de Alex Mobile en el entorno de pruebas](AlexMobile/preview.png)
+
+---
+
+## Catálogo anterior de versiones de LyXel
 
 **Desarrollado por [DevAlexzin](https://github.com/DevAlexzin)** · [Repositorio Movilador](https://github.com/DevAlexzin/movilador)
 
