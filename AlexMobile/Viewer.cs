@@ -1015,7 +1015,9 @@ sealed class Viewer : Form, IMessageFilter
         bool move = slot >= 0;
         if (!move)
         {
-            slot = !owners[2].HasValue ? 2 : Array.IndexOf(owners, (Keys?)null);
+            // Don't teleport the camera finger to the trigger on a click.
+            int preferred = owner == Keys.LButton ? 3 : 2;
+            slot = !owners[preferred].HasValue ? preferred : Array.IndexOf(owners, (Keys?)null);
             if (slot < 0)
                 return false;
             owners[slot] = owner;
@@ -1041,6 +1043,8 @@ sealed class Viewer : Form, IMessageFilter
             return;
         Snapshot("frame", slot);
         owners[slot] = null;
+        if (key == Keys.LButton && cursorLocked)
+            clickFilter.Begin(streamClock.ElapsedMilliseconds);
         if (key == Aim) aimIdle.Stop();
         if (key == Walk) walkTimer.Stop();
         if (!Down(Keys.None) && !Down(Keys.LButton) && !Down(Keys.RButton) && !Down(Keys.MButton))
@@ -1111,7 +1115,13 @@ sealed class Viewer : Form, IMessageFilter
                 packet.Type != 0 || (packet.Flags & 1) != 0)
                 UseRelativeMouse(false);
             else if (packet.X != 0 || packet.Y != 0)
+            {
+                // RI_MOUSE_LEFT_BUTTON_DOWN / UP can include motion before WinForms
+                // dispatches the corresponding button event.
+                if ((packet.Buttons & 3) != 0 && quick.ContainsKey(Keys.LButton))
+                    clickFilter.Begin(streamClock.ElapsedMilliseconds);
                 AimDelta(packet.X, packet.Y);
+            }
         }
         if ((editing || aiming || Array.Exists(owners, k => k.HasValue && k != Keys.None)) && m.Msg >= Press && m.Msg <= LiftTouch)
             return;
@@ -1242,6 +1252,40 @@ sealed class Viewer : Form, IMessageFilter
     Keys tool, dragging, selected, rebinding, pendingReplacement, assignmentKeyDown;
     Keys aimKey = Keys.X, walkKey = Keys.ShiftKey, aimReleaseDown;
     PointF aimPosition;
+    readonly ClickFilter clickFilter = new ClickFilter();
+
+    internal sealed class ClickFilter
+    {
+        long until;
+        Point pending;
+
+        public void Reset()
+        {
+            until = 0;
+            pending = Point.Empty;
+        }
+
+        public void Begin(long now)
+        {
+            until = now + 22;
+            pending = Point.Empty;
+        }
+
+        public bool Accept(ref int x, ref int y, long now)
+        {
+            if (now < until)
+            {
+                pending.Offset(x, y);
+                // Ignore switch vibration while preserving a deliberate slow drag.
+                if (Math.Abs((long)pending.X) + Math.Abs((long)pending.Y) <= 2)
+                    return false;
+                x = pending.X;
+                y = pending.Y;
+            }
+            Reset();
+            return x != 0 || y != 0;
+        }
+    }
     string SourceOrientation => frame != null && frame.Width > frame.Height ? "horizontal" : "vertical";
     string MapFile => Path.Combine(Engine.Root, "teclas-usb-" + SourceOrientation + ".txt");
     string RotationFile => Path.Combine(Engine.Root, "visor-usb-giro-" + SourceOrientation + ".txt");
@@ -1699,10 +1743,14 @@ sealed class Viewer : Form, IMessageFilter
     {
         if (message != null || frame == null || Down(key))
             return;
-        if (key == Keys.LButton && cursorLocked && dragFire.Checked)
+        if (key == Keys.LButton && cursorLocked)
         {
-            Lift(Aim);
-            aimPosition = Marker(quick[key], VideoRect(), rotation);
+            clickFilter.Begin(streamClock.ElapsedMilliseconds);
+            if (dragFire.Checked)
+            {
+                Lift(Aim);
+                aimPosition = ExactMarker(quick[key], VideoRect(), rotation);
+            }
         }
         SetContact(key, quick[key]);
     }
@@ -1740,6 +1788,7 @@ sealed class Viewer : Form, IMessageFilter
             return;
         if (capture)
             Lift(Keys.None);
+        clickFilter.Reset();
         UseRelativeMouse(capture);
         cursorLocked = capture;
         videoSurface.HidePointer = capture;
@@ -1819,6 +1868,8 @@ sealed class Viewer : Form, IMessageFilter
     {
         if (!cursorLocked || !aiming || frame == null || message != null)
             return;
+        if (!clickFilter.Accept(ref dx, ref dy, streamClock.ElapsedMilliseconds))
+            return;
         Rectangle area = VideoRect();
         bool firing = dragFire.Checked && Down(Keys.LButton);
         Rectangle zone = AimArea(area);
@@ -1879,6 +1930,12 @@ sealed class Viewer : Form, IMessageFilter
 
     internal static Point Marker(Point hid, Rectangle area, int turn)
     {
+        return Point.Round(ExactMarker(hid, area, turn));
+    }
+
+    // Keep subpixel coordinates through the whole drag, including its first sample.
+    internal static PointF ExactMarker(Point hid, Rectangle area, int turn)
+    {
         int x = hid.X, y = hid.Y;
         for (int i = 0; i < turn; i++)
         {
@@ -1886,8 +1943,8 @@ sealed class Viewer : Form, IMessageFilter
             x = 65535 - y;
             y = t;
         }
-        return new Point(area.Left + (int)Math.Round(x * (area.Width - 1) / 65535.0),
-                         area.Top + (int)Math.Round(y * (area.Height - 1) / 65535.0));
+        return new PointF(area.Left + x * (area.Width - 1) / 65535f,
+                          area.Top + y * (area.Height - 1) / 65535f);
     }
     static bool CanTap(Keys k)
     {

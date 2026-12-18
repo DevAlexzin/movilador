@@ -303,6 +303,8 @@ class Tests
                 Check(viewer.Down(Keys.Space) && viewer.Down(Keys.F23) && viewer.PositionOf(Keys.LButton) == fire,
                       "disparar durante el salto sin perder WASD");
                 Check(!viewer.Down(Keys.F2), "el disparo toma el giro sin dejar la cámara pulsada");
+                Check(queue.Last.Value.Contains(" 195 " + fire.X + " " + fire.Y),
+                      "el disparo usa una identidad distinta de la cámara");
                 viewer.AimDelta(55, 22);
                 Point dragged = viewer.PositionOf(Keys.LButton);
                 Check(dragged.X > fire.X && dragged.Y > fire.Y && viewer.Down(Keys.F23) && viewer.Down(Keys.Space),
@@ -315,7 +317,7 @@ class Tests
                     .Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<FlowLayoutPanel>())
                     .SelectMany(c => c.Controls.OfType<CheckBox>()).ToArray();
                 foreach (var setting in settings) setting.Checked = false;
-                viewer.AimDelta(1, 0);
+                viewer.AimDelta(4, 0);
                 Point cameraStart = viewer.PositionOf(Keys.F2);
                 mouseDown.Invoke(viewer, new object[] { left });
                 viewer.AimDelta(55, 12);
@@ -452,6 +454,29 @@ class Tests
             {
                 var point=new System.Drawing.Point(200,300);
                 Check(Viewer.Marker(Viewer.Hid(point,rect,turn),rect,turn)==point,"posición de tecla tras giro "+turn);
+            }
+            var filter = new Viewer.ClickFilter();
+            filter.Begin(100);
+            int mx = 1, my = -1;
+            Check(!filter.Accept(ref mx, ref my, 100), "un clic con vibración no mueve la cámara");
+            mx = -1; my = 1;
+            Check(!filter.Accept(ref mx, ref my, 102), "la vibración opuesta se cancela");
+            mx = 8; my = -3;
+            Check(filter.Accept(ref mx, ref my, 103) && mx == 8 && my == -3, "giro deliberado inmediato al disparar");
+            filter.Begin(200);
+            mx = 1; my = 0;
+            Check(!filter.Accept(ref mx, ref my, 200) && !filter.Accept(ref mx, ref my, 203) &&
+                  filter.Accept(ref mx, ref my, 206) && mx == 3, "el arrastre fino conserva el recorrido");
+            filter.Begin(300);
+            mx = 1;
+            Check(!filter.Accept(ref mx, ref my, 301) && filter.Accept(ref mx, ref my, 330) && mx == 1,
+                  "soltar sin arrastrar no deja movimiento pendiente");
+            for (int turn = 0; turn < 4; turn++)
+            {
+                var origin = new Point(58471, 53897);
+                var canvas = new Rectangle(20, 57, 1471, 679);
+                Check(Viewer.Hid(Viewer.ExactMarker(origin, canvas, turn), canvas, turn) == origin,
+                      "origen exacto del disparo con giro " + turn);
             }
             Check(Viewer.OutputSize(1920, 1080, 540) == new Size(960, 540) &&
                   Viewer.OutputSize(1170, 2532, 540) == new Size(444, 960) &&
