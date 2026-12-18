@@ -13,7 +13,7 @@ namespace AlexMobile
 {
 internal static class Direct
 {
-    public static readonly string DirectoryPath = Path.Combine(Engine.Root, "usb-1.5.3");
+    public static readonly string DirectoryPath = Path.Combine(Engine.Root, "usb-1.5.4");
     static readonly string[] components = { "AlexUSB.exe", "AlexMedia.dll" };
     public static string ProgramPath(string dir)
     {
@@ -192,7 +192,7 @@ public partial class Dashboard
         Txt(b,
             "El visor incluye HEVC y audio. Usa el ratón para tocar y deslizar sobre la pantalla.\n" +
                 "F6 gira la imagen, F7 silencia, F8 activa la escritura y F9 vuelve al inicio del iPhone.\n" +
-                "Para asignar teclas, abre el juego y captura la ventana desde el mapeador.",
+                "F5 para mapear. Haz clic en un botón, pulsa una tecla y vuelve a pulsar F5.",
             20, 50, 734, 78, 15, false, true);
         launchLink = Btn(b, "Iniciar transmisión", 20, 150, 216, () => Run(StartLink), true);
         Btn(b, "Mapear teclas", 250, 150, 207,

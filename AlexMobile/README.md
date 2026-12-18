@@ -1,4 +1,4 @@
-# Alex Mobile 1.5.3 · DevAlexzin
+# Alex Mobile 1.5.4 · DevAlexzin
 
 Aplicación independiente para ver y controlar un Android desde Windows 10 u 11 con .NET Framework 4.8. Usa [scrcpy 5.1 de Genymobile](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) y ADB. El [motor USB incluido](native/README.md) para iOS 27 combina un visor de Alex Mobile, bibliotecas de iPhone Link y FFmpeg. Entre las alternativas se incluye [iMirror preview 1](https://github.com/phh235/iphone-mirror-windows/releases/tag/v0.1.0-preview.1), aplicación externa para Windows x64.
 
@@ -38,7 +38,8 @@ El contador opcional de **Vídeo y audio** se coloca abajo a la izquierda. Mide 
 3. En Alex Mobile pulsa **iPhone → Preparar esta PC**. Alex Mobile busca el dispositivo y consulta su modelo y versión cada cuatro segundos en esta página. La detección no certifica que el modo desarrollador esté activo. El motor se extrae del propio EXE y se verifica con SHA-256. No se requiere descargar Visual C++ ni la extensión HEVC de Microsoft Store para este modo.
 4. Pulsa **Iniciar transmisión**. El visor en español abre el dispositivo por USB. La primera conexión puede necesitar Internet para preparar la imagen de desarrollo de Apple. Cierra el visor para detener la sesión.
 5. Usa el ratón para tocar y arrastrar. **F6** gira la imagen, **F7** activa o silencia el audio del PC, **F8** alterna entre juego y escritura básica y **F9** vuelve al inicio del iPhone. El contador indica cuadros dibujados por segundo, no mide la latencia.
-6. En modo juego, elige la orientación y el tamaño definitivos, abre **Mapear teclas → Capturar pantalla** y mantén visible el visor sin superposiciones. La captura local incluye todo lo que se vea encima. Define puntos dentro del juego, guarda las teclas y pulsa **Activar teclas**. Vuelve al visor. Repite la captura si giras la imagen, cambias de tamaño o inicias otra sesión.
+6. **Mapa rápido en el visor**. Pulsa F5, haz clic en un botón y pulsa una letra, número, espacio o Enter. Repite y pulsa F5 para guardar y activar. Clic derecho borra una marca y Esc cancela. F4 pausa o activa el mapa guardado por orientación. Mantén la tecla para mantener el toque. Usa un solo mapeador a la vez.
+7. En modo juego, elige la orientación y el tamaño definitivos, abre **Mapear teclas → Capturar pantalla** y mantén visible el visor sin superposiciones. La captura local incluye todo lo que se vea encima. Define puntos dentro del juego, guarda las teclas y pulsa **Activar teclas**. Vuelve al visor. Repite la captura si giras la imagen, cambias de tamaño o inicias otra sesión.
 
 Este modo no requiere LensLink ni WebDriverAgent. El mapeador experimental envía un gesto a la vez a la ventana capturada mientras está en primer plano. No permite mantener un joystick mientras se dispara. Desactívalo al salir del juego. El rendimiento depende de la CPU, del juego y del dispositivo. Falta validarlo con un iPhone físico. No se garantizan 60 FPS ni latencia cero.
 

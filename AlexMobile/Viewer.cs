@@ -173,7 +173,8 @@ sealed class Viewer : Form
         {
             int count = System.Threading.Interlocked.Exchange(ref images, 0);
             Text = "Alex Mobile   ·   USB   ·   " + count + " FPS   ·   " + (muted ? "Silencio" : sound) +
-                   "   |   F6 Girar   ·   F7 Audio   ·   F8 " + (typing ? "Juego" : "Escribir") + "   ·   F9 Inicio";
+                   "   |   F5 Mapear   ·   F4 " + (mapActive ? "Pausar" : "Activar") +
+                   "   ·   F6 Girar   ·   F7 Audio   ·   F8 " + (typing ? "Juego" : "Escribir") + "   ·   F9 Inicio";
         };
         Shown += (s, e) => Start();
         Deactivate += (s, e) => Release();
@@ -502,6 +503,8 @@ sealed class Viewer : Form
                                   new Point(r.Left, r.Bottom) };
             e.Graphics.DrawImage(frame,
                                  new[] { corners[rotation], corners[(rotation + 1) % 4], corners[(rotation + 3) % 4] });
+            if (editing)
+                DrawQuick(e.Graphics, r);
             if (pending)
                 System.Threading.Interlocked.Increment(ref images);
             pending = false;
@@ -552,6 +555,7 @@ sealed class Viewer : Form
     {
         if (!touching)
             return;
+        held = Keys.None;
         touching = false;
         Send("up " + last.X + " " + last.Y);
         Capture = false;
@@ -569,6 +573,8 @@ sealed class Viewer : Form
     internal const int Press = 0x8051, MoveTouch = 0x8052, LiftTouch = 0x8053;
     protected override void WndProc(ref Message m)
     {
+        if ((editing || held != Keys.None) && m.Msg >= Press && m.Msg <= LiftTouch)
+            return;
         if (m.Msg == LiftTouch)
         {
             Lift();
@@ -585,17 +591,152 @@ sealed class Viewer : Form
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
-        if (e.Button == MouseButtons.Left)
+        if (editing)
+        {
+            Pick(e);
+            return;
+        }
+        if (held == Keys.None && e.Button == MouseButtons.Left)
             Contact(e.Location);
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
-        if (touching && e.Button == MouseButtons.Left)
+        if (held == Keys.None && touching && e.Button == MouseButtons.Left)
             Contact(e.Location);
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
-        Lift();
+        if (held == Keys.None)
+            Lift();
+    }
+    readonly Dictionary<Keys, Point> quick = new Dictionary<Keys, Point>();
+    bool editing, mapActive;
+    Point? target;
+    Keys held;
+    string MapFile
+    {
+        get {
+            return Path.Combine(Engine.Root, "teclas-usb-" + rotation + ".txt");
+        }
+    }
+    internal static Point Marker(Point hid, Rectangle area, int turn)
+    {
+        int x = hid.X, y = hid.Y;
+        for (int i = 0; i < turn; i++)
+        {
+            int t = x;
+            x = 65535 - y;
+            y = t;
+        }
+        return new Point(area.Left + (int)Math.Round(x * (area.Width - 1) / 65535.0),
+                         area.Top + (int)Math.Round(y * (area.Height - 1) / 65535.0));
+    }
+    static bool CanMap(Keys k)
+    {
+        return Usage(k) != 0 && k != Keys.ShiftKey && k != Keys.Back;
+    }
+    void LoadQuick()
+    {
+        quick.Clear();
+        if (!File.Exists(MapFile))
+            return;
+        foreach (string line in File.ReadLines(MapFile))
+        {
+            string[] p = line.Split(',');
+            int k;
+            ushort x, y;
+            if (p.Length == 3 && int.TryParse(p[0], out k) && CanMap((Keys)k) && ushort.TryParse(p[1], out x) &&
+                ushort.TryParse(p[2], out y))
+                quick[(Keys)k] = new Point(x, y);
+        }
+    }
+    void QuickMode(bool cancel)
+    {
+        Release();
+        typing = false;
+        try
+        {
+            if (editing && !cancel)
+            {
+                var lines = new List<string>();
+                foreach (var kv in quick)
+                    lines.Add((int)kv.Key + "," + kv.Value.X + "," + kv.Value.Y);
+                Directory.CreateDirectory(Engine.Root);
+                string temp = MapFile + ".tmp";
+                File.WriteAllLines(temp, lines);
+                if (File.Exists(MapFile))
+                    File.Replace(temp, MapFile, null);
+                else
+                    File.Move(temp, MapFile);
+                mapActive = quick.Count > 0;
+            }
+            else
+                LoadQuick();
+            editing = !editing;
+            target = null;
+            Invalidate();
+        }
+        catch (Exception)
+        {
+            MessageBox.Show(this, "No se pudo leer o guardar el mapa de teclas.", "Alex Mobile");
+        }
+    }
+    void Pick(MouseEventArgs e)
+    {
+        lock (sync)
+        {
+            if (frame == null || message != null)
+                return;
+            Rectangle r = VideoRect();
+            if (!r.Contains(e.Location))
+                return;
+            if (e.Button == MouseButtons.Right)
+            {
+                Keys remove = Keys.None;
+                foreach (var kv in quick)
+                {
+                    Point p = Marker(kv.Value, r, rotation);
+                    if (Math.Abs(p.X - e.X) <= 19 && Math.Abs(p.Y - e.Y) <= 19)
+                    {
+                        remove = kv.Key;
+                        break;
+                    }
+                }
+                quick.Remove(remove);
+                target = null;
+            }
+            else if (e.Button == MouseButtons.Left)
+                target = Hid(e.Location, r, rotation);
+            Invalidate();
+        }
+    }
+    void DrawQuick(Graphics g, Rectangle r)
+    {
+        foreach (var kv in quick)
+        {
+            Point p = Marker(kv.Value, r, rotation);
+            var badge = new Rectangle(p.X - 19, p.Y - 19, 38, 38);
+            g.FillEllipse(Brushes.Crimson, badge);
+            g.DrawEllipse(Pens.White, badge);
+            var label = kv.Key == Keys.Space ? "Esp"
+                        : kv.Key == Keys.Enter
+                            ? "Intro"
+                            : ((int)kv.Key >= 48 && (int)kv.Key <= 57 ? ((char)kv.Key).ToString() : kv.Key.ToString());
+            TextRenderer.DrawText(g, label, Font, badge, Color.White,
+                                  TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+        if (target.HasValue)
+        {
+            Point p = Marker(target.Value, r, rotation);
+            using (var pen = new Pen(Color.Gold, 3)) g.DrawEllipse(pen, p.X - 16, p.Y - 16, 32, 32);
+        }
+        var bar = new Rectangle(0, 0, ClientSize.Width, 30);
+        using (var bg = new SolidBrush(Color.FromArgb(200, 15, 16, 22))) g.FillRectangle(bg, bar);
+        TextRenderer.DrawText(g,
+                              (target.HasValue ? "Pulsa una tecla" : "Clic en el botón del juego") +
+                                  "   ·   Clic derecho borra   ·   F5 Guardar   ·   Esc Cancelar",
+                              Font, bar, Color.White,
+                              TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
     static int Usage(Keys key)
     {
@@ -620,9 +761,46 @@ sealed class Viewer : Form
     }
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (e.KeyCode == Keys.F5)
+        {
+            QuickMode(false);
+            return;
+        }
+        if (editing)
+        {
+            if (e.KeyCode == Keys.Escape)
+                QuickMode(true);
+            else if (target.HasValue && CanMap(e.KeyCode))
+            {
+                quick[e.KeyCode] = target.Value;
+                target = null;
+                Invalidate();
+            }
+            return;
+        }
+        if (e.KeyCode == Keys.F4)
+        {
+            Release();
+            typing = false;
+            if (mapActive)
+                mapActive = false;
+            else
+            {
+                QuickMode(false);
+                if (editing && quick.Count > 0)
+                {
+                    editing = false;
+                    mapActive = true;
+                    Invalidate();
+                }
+            }
+            return;
+        }
         if (e.KeyCode == Keys.F6)
         {
             Release();
+            mapActive = false;
+            quick.Clear();
             rotation = (rotation + 1) % 4;
             Invalidate();
         }
@@ -644,10 +822,19 @@ sealed class Viewer : Form
                 Send("keys " + String.Join(" ", pressed));
             }
         }
+        else if (mapActive && !touching && message == null && !e.Control && !e.Alt && quick.ContainsKey(e.KeyCode))
+        {
+            held = e.KeyCode;
+            touching = true;
+            last = quick[held];
+            Send("down " + last.X + " " + last.Y);
+        }
         base.OnKeyDown(e);
     }
     protected override void OnKeyUp(KeyEventArgs e)
     {
+        if (held == e.KeyCode)
+            Lift();
         if (pressed.Remove(Usage(e.KeyCode)))
             Send("keys " + String.Join(" ", pressed));
         base.OnKeyUp(e);

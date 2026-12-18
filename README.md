@@ -1,6 +1,6 @@
 # Alex Mobile · DevAlexzin
 
-Versión 1.5.3 para Windows. En iPhone con iOS 27 o posterior, abre **iPhone → Preparar esta PC**. El instalador incluye un visor en español, vídeo HEVC y audio AAC-ELD mediante FFmpeg para Windows x64. Pulsa **Iniciar transmisión**. No necesitas la extensión HEVC de la tienda ni aplicaciones en el iPhone. Incluye un mapeador experimental de teclas. Android conserva scrcpy, el editor visual y los ajustes de cámara.
+Versión 1.5.4 para Windows. En iPhone con iOS 27 o posterior, abre **iPhone → Preparar esta PC**. El instalador incluye un visor en español, vídeo HEVC y audio AAC-ELD mediante FFmpeg para Windows x64. Pulsa **Iniciar transmisión**. No necesitas la extensión HEVC de la tienda ni aplicaciones en el iPhone. Incluye un mapeador experimental de teclas. Android conserva scrcpy, el editor visual y los ajustes de cámara.
 
 **[Descargar instalador de Windows](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile-Setup.exe)** · [Ejecutable portátil](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile.exe) · [Guía y pruebas](AlexMobile/README.md) · [SHA-256](AlexMobile/SHA256SUMS.txt)
 

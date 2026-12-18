@@ -90,6 +90,11 @@ class Tests
                 }
                 Check(released.Wait(3000), "cierre de la cola de audio");
             }
+            for(int turn=0;turn<4;turn++)
+            {
+                var point=new System.Drawing.Point(200,300);
+                Check(Viewer.Marker(Viewer.Hid(point,rect,turn),rect,turn)==point,"posición de tecla tras giro "+turn);
+            }
             bool audio;
             Check(Viewer.Packet(new MemoryStream(new byte[]{2,1,0,0,0,123}),out audio)[0]==123 && audio,"separación de audio");
             try { Viewer.Packet(new MemoryStream(new byte[]{1,0,0,0,2}),out audio); throw new Exception(); }
