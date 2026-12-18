@@ -89,14 +89,14 @@ class Tests
                   "arrastrar cámara abre sus opciones");
             var slider = properties.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<TrackBar>()).Single();
             slider.Value = 150;
-            var releaseButton = properties.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Liberar cursor"));
+            var releaseButton = properties.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Mostrar / ocultar"));
             releaseButton.PerformClick();
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.E));
             Check(releaseButton.Text.StartsWith("Pulsa"), "liberar cursor rechaza una tecla ya asignada");
             Check(FilterViewerKey(viewer, surface, Keys.Tab), "la tecla Tab se guarda en lugar de cambiar de foco");
             FilterViewerKey(viewer, surface, Keys.Tab, false);
             Check(releaseButton.Text.EndsWith("Tab"), "elegir tecla para liberar el ratón");
-            properties.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Iniciar / detener")).PerformClick();
+            properties.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Mostrar / ocultar")).PerformClick();
             FilterViewerKey(viewer, surface, Keys.G);
             FilterViewerKey(viewer, surface, Keys.G, false);
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
@@ -108,17 +108,16 @@ class Tests
             Check(File.ReadAllLines(path).Contains((int)Keys.Space + "," + movedSpace.X + "," + movedSpace.Y),
                   "una segunda pulsación mueve la tecla existente");
             string sizeEntry = "size," + (int)Keys.F2 + ",150";
-            string releaseEntry = "releaseKey," + (int)Keys.Tab + ",0";
-            Check(File.ReadAllLines(path).Contains(sizeEntry) && File.ReadAllLines(path).Contains(releaseEntry) &&
-                  File.ReadAllLines(path).Contains("aimKey," + (int)Keys.G + ",0"),
-                  "persistir tamaño y tecla de liberación");
+            Check(File.ReadAllLines(path).Contains(sizeEntry) &&
+                  File.ReadAllLines(path).Contains("cursorKey," + (int)Keys.G + ",0"),
+                  "persistir tamaño y tecla única de cursor");
             var cursorLocked = typeof(Viewer).GetField("cursorLocked", BindingFlags.Instance | BindingFlags.NonPublic);
             Check(FilterViewerKey(viewer, surface, Keys.G) &&
                   (bool)cursorLocked.GetValue(viewer), "capturar y ocultar el ratón con la tecla guardada");
             FilterViewerKey(viewer, surface, Keys.G, false);
-            Check(FilterViewerKey(viewer, surface, Keys.Tab) &&
+            Check(FilterViewerKey(viewer, surface, Keys.G) &&
                   !(bool)cursorLocked.GetValue(viewer), "liberar el ratón con la tecla configurada");
-            FilterViewerKey(viewer, surface, Keys.Tab, false);
+            FilterViewerKey(viewer, surface, Keys.G, false);
             var overlay = commands.Controls.OfType<Button>().Single(b => b.Text == "Ocultar teclas · F1");
             overlay.PerformClick();
             Check(overlay.Text == "Mostrar teclas · F1", "mostrar y ocultar teclas desde la barra");
@@ -212,7 +211,7 @@ class Tests
             }
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
             string[] saved = File.ReadAllLines(path);
-            Check(saved.Contains("releaseKey,88,0") && saved.Contains("walkKey,16,0") &&
+            Check(saved.Contains("cursorKey,88,0") && saved.Contains("walkKey,16,0") &&
                   saved.Contains("size,134,125") && saved.Any(line => line.StartsWith("135,")),
                   "X libera el cursor, Mayús camina y el pad anterior conserva el tamaño");
             Check(saved.Any(line => line.StartsWith("2,")) && saved.Any(line => line.StartsWith("4,")),
@@ -231,8 +230,10 @@ class Tests
             Check((Keys)held.GetValue(viewer) == Keys.F23, "Caminar toca el botón y devuelve el control a WASD");
             ViewerEvent(viewer, "OnKeyUp", new KeyEventArgs(Keys.W));
             var locked = typeof(Viewer).GetField("cursorLocked", BindingFlags.Instance | BindingFlags.NonPublic);
-            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.C));
-            Check((bool)locked.GetValue(viewer), "capturar el cursor antes de pulsar X");
+            FilterViewerKey(viewer, viewer, Keys.X);
+            FilterViewerKey(viewer, viewer, Keys.X);
+            FilterViewerKey(viewer, viewer, Keys.X, false);
+            Check((bool)locked.GetValue(viewer), "X captura una sola vez aunque se mantenga pulsada");
             var click = new Point(viewer.VideoRect().Left + 20, viewer.VideoRect().Top + 20);
             var last = typeof(Viewer).GetField("last", BindingFlags.Instance | BindingFlags.NonPublic);
             var center = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
@@ -240,26 +241,31 @@ class Tests
             Check((Keys)held.GetValue(viewer) == Keys.F2 &&
                   Viewer.Marker((Point)last.GetValue(viewer), area, 0).X > center.X,
                   "el gesto de cámara empieza lejos del joystick izquierdo");
-            viewer.AimDelta(-5000, 0);
+            viewer.AimDelta(-50000, 0);
             Check(Viewer.Marker((Point)last.GetValue(viewer), area, 0).X > center.X &&
                   (Keys)held.GetValue(viewer) == Keys.None, "un giro rápido no cruza a WASD");
-            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.W));
+            Check(FilterViewerKey(viewer, viewer, Keys.W), "el filtro captura W");
             Point stickContact = (Point)last.GetValue(viewer);
-            viewer.AimDelta(+8, 0);
+            Check(stickContact.Y < 50000, "W avanza desde la primera pulsación");
+            viewer.AimDelta(400, 0);
             Check((Keys)held.GetValue(viewer) == Keys.F23 && (Point)last.GetValue(viewer) == stickContact,
-                  "el temblor del ratón no desvía el joystick mientras se camina");
-            viewer.AimDelta(40, 0);
-            Check((Keys)held.GetValue(viewer) == Keys.F2 &&
-                  Viewer.Marker((Point)last.GetValue(viewer), area, 0).X > center.X,
-                  "un giro intencional suelta WASD antes de tocar la cámara");
+                  "el ratón no cancela WASD");
             timer.Restart();
-            while ((Keys)held.GetValue(viewer) == Keys.F2 && timer.ElapsedMilliseconds < 500)
+            while ((Point)last.GetValue(viewer) == stickContact && timer.ElapsedMilliseconds < 500)
             {
                 Application.DoEvents();
                 System.Threading.Thread.Sleep(10);
             }
-            Check((Keys)held.GetValue(viewer) == Keys.F23, "reanudar WASD al terminar el giro");
-            ViewerEvent(viewer, "OnKeyUp", new KeyEventArgs(Keys.W));
+            Check(((Point)last.GetValue(viewer)).Y < stickContact.Y, "W aumenta progresivamente el recorrido");
+            Check(FilterViewerKey(viewer, viewer, Keys.D) && ((Point)last.GetValue(viewer)).X > stickContact.X &&
+                  ((Point)last.GetValue(viewer)).Y < 50000, "W+D en diagonal");
+            FilterViewerKey(viewer, viewer, Keys.D, false);
+            FilterViewerKey(viewer, viewer, Keys.W, false);
+            Check(FilterViewerKey(viewer, viewer, Keys.A) && ((Point)last.GetValue(viewer)).X < stickContact.X, "A izquierda");
+            FilterViewerKey(viewer, viewer, Keys.A, false);
+            Check(FilterViewerKey(viewer, viewer, Keys.S) && ((Point)last.GetValue(viewer)).Y > 50000, "S retrocede");
+            FilterViewerKey(viewer, viewer, Keys.S, false);
+            Check((Keys)held.GetValue(viewer) == Keys.None, "se suelta el joystick al terminar WASD");
             ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, click.X, click.Y, 0));
             Check((Keys)held.GetValue(viewer) == Keys.LButton && (Point)last.GetValue(viewer) == Viewer.Hid(firePoint, area, 0),
                   "cursor capturado usa el disparo asignado");
