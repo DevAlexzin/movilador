@@ -31,6 +31,15 @@ sealed class Viewer : Form
     static extern void sound_close(IntPtr player);
 
     readonly object sync = new object();
+    readonly Control videoSurface = new VideoSurface();
+    sealed class VideoSurface : Control
+    {
+        public VideoSurface()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+    }
     readonly object inputLock = new object();
     readonly LinkedList<string> commands = new LinkedList<string>();
     string latestMove;
@@ -39,13 +48,14 @@ sealed class Viewer : Form
     Process worker;
     Bitmap frame, readyFrame, spareFrame;
     volatile bool closing, muted;
-    volatile bool nativeSize;
+    volatile int quality;
     volatile bool useGpu;
     volatile string videoBackend = "HEVC";
     bool touching, typing, repaintQueued, fullscreen;
     Rectangle windowBounds;
     FormWindowState windowState;
-    long lastFrame, lastRefresh;
+    long lastFrame, lastRefresh, readyAt;
+    static readonly string[] QualityLabels = { "540p", "720p", "nativo" };
     static readonly Stopwatch streamClock = Stopwatch.StartNew();
     int rotation;
     Point last;
@@ -182,8 +192,6 @@ sealed class Viewer : Form
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.FromArgb(13, 14, 18);
         Font = new Font("Segoe UI", 11);
-        DoubleBuffered = true;
-        ResizeRedraw = true;
         KeyPreview = true;
         titleTimer.Tick += (s, e) =>
         {
@@ -195,16 +203,24 @@ sealed class Viewer : Form
             if (waiting && message == null)
                 RequestFrame();
             Text = "Alex Mobile   ·   USB   ·   " + count + " FPS   ·   " + (muted ? "Silencio" : sound) +
-                   "   ·   " + videoBackend + (nativeSize ? " nativo" : " 720p") +
+                   "   ·   " + videoBackend + " " + QualityLabels[quality] +
                    "   ·   F4 " + (mapActive ? "Pausar mapa" : "Activar mapa") +
                    "   ·   F10 Calidad";
             if (fullscreen || waiting)
-                Invalidate();
+                videoSurface.Invalidate();
         };
         frame = previewFrame;
         if (frame != null)
             message = null;
         CreateEditor();
+        videoSurface.Dock = DockStyle.Fill;
+        videoSurface.BackColor = BackColor;
+        videoSurface.Paint += PaintVideo;
+        videoSurface.MouseDown += (s, e) => OnMouseDown(InViewer(e));
+        videoSurface.MouseMove += (s, e) => OnMouseMove(InViewer(e));
+        videoSurface.MouseUp += (s, e) => OnMouseUp(InViewer(e));
+        Controls.Add(videoSurface);
+        videoSurface.BringToFront();
         if (connect)
             Shown += (s, e) => Start();
         Deactivate += (s, e) => Release();
@@ -233,6 +249,11 @@ sealed class Viewer : Form
         };
     }
 
+    MouseEventArgs InViewer(MouseEventArgs e)
+    {
+        return new MouseEventArgs(e.Button, e.Clicks, e.X + videoSurface.Left, e.Y + videoSurface.Top, e.Delta);
+    }
+
     static bool VideoDelayed(long now, long last)
     {
         return last > 0 && now - last >= 2000;
@@ -258,7 +279,7 @@ sealed class Viewer : Form
         }
         fullscreen = !fullscreen;
         RequestFrame();
-        Invalidate();
+        videoSurface.Invalidate();
     }
 
     void LoadRotation()
@@ -295,12 +316,12 @@ sealed class Viewer : Form
             if (editing)
             {
                 UpdateEditor("La imagen giró. No se pudo guardar el giro para la próxima sesión.");
-                Invalidate();
+                videoSurface.Invalidate();
                 return;
             }
         }
         UpdateEditor();
-        Invalidate();
+        videoSurface.Invalidate();
     }
 
     void RequestFrame()
@@ -312,19 +333,26 @@ sealed class Viewer : Form
             Send("refresh");
     }
 
-    internal static Size OutputSize(int width, int height, bool native)
+    internal static Size OutputSize(int width, int height, int shortEdge)
     {
-        if (native)
+        if (shortEdge == 0)
             return new Size(width, height);
-        double scale = Math.Min(1, Math.Min(1280.0 / Math.Max(width, height), 720.0 / Math.Min(width, height)));
+        double scale = Math.Min(1, Math.Min((shortEdge * 16.0 / 9) / Math.Max(width, height),
+                                           (double)shortEdge / Math.Min(width, height)));
         return new Size(Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
     }
 
     bool PublishFrame(IntPtr video, Size size)
     {
+        long decodedAt = streamClock.ElapsedMilliseconds;
+        System.Threading.Interlocked.Exchange(ref lastFrame, decodedAt);
         Bitmap next;
         lock (sync)
         {
+            // Let the UI use the frame that is already ready. If it's getting old,
+            // replace it with the latest decoded frame rather than queuing more work.
+            if (readyFrame != null && readyFrame.Size == size && decodedAt - readyAt < 20)
+                return true;
             next = spareFrame;
             spareFrame = null;
         }
@@ -352,13 +380,13 @@ sealed class Viewer : Form
                     return true;
                 Bitmap previous = readyFrame;
                 readyFrame = next;
+                readyAt = decodedAt;
                 next = previous;
                 notify = !repaintQueued;
                 repaintQueued = true;
             }
-            System.Threading.Interlocked.Exchange(ref lastFrame, streamClock.ElapsedMilliseconds);
             if (notify)
-                BeginInvoke((Action)(() => { message = null; Invalidate(); }));
+                BeginInvoke((Action)(() => { message = null; videoSurface.Invalidate(); }));
             return true;
         }
         finally
@@ -424,7 +452,7 @@ sealed class Viewer : Form
             BeginInvoke((Action)(() =>
                                  {
                                      message = text;
-                                     Invalidate();
+                                     videoSurface.Invalidate();
                                  }));
         }
         catch (InvalidOperationException)
@@ -634,7 +662,8 @@ sealed class Viewer : Form
                     throw new InvalidDataException();
                 bool gpu = media_video_gpu(video) != 0;
                 videoBackend = gpu ? "GPU D3D11" : "CPU";
-                if (!PublishFrame(video, OutputSize(w, h, nativeSize)))
+                int qualityMode = quality;
+                if (!PublishFrame(video, OutputSize(w, h, qualityMode == 0 ? 540 : qualityMode == 1 ? 720 : 0)))
                 {
                     if (!gpu)
                         throw new InvalidDataException();
@@ -683,16 +712,13 @@ sealed class Viewer : Form
 
     internal Rectangle VideoRect()
     {
-        int top = commandsBar.Height;
-        int width = ClientSize.Width - (editing ? editor.Width : 0);
-        var area = Dashboard.Fit(new Size(Math.Max(1, width), Math.Max(1, ClientSize.Height - top)),
+        var area = Dashboard.Fit(new Size(Math.Max(1, videoSurface.Width), Math.Max(1, videoSurface.Height)),
                                  rotation % 2 == 0 ? frame.Size : new Size(frame.Height, frame.Width));
-        area.Offset(0, top);
+        area.Offset(videoSurface.Location);
         return area;
     }
-    protected override void OnPaint(PaintEventArgs e)
+    void PaintVideo(object sender, PaintEventArgs e)
     {
-        base.OnPaint(e);
         bool changedOrientation = false, newFrame = false;
         lock (sync)
         {
@@ -721,15 +747,18 @@ sealed class Viewer : Form
             LoadRotation();
         if (message != null || frame == null)
         {
-            TextRenderer.DrawText(e.Graphics, message ?? "", Font, ClientRectangle, Color.White,
+            TextRenderer.DrawText(e.Graphics, message ?? "", Font, videoSurface.ClientRectangle, Color.White,
                                   TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                                       TextFormatFlags.WordBreak);
             return;
         }
         var r = VideoRect();
+        r.Offset(-videoSurface.Left, -videoSurface.Top);
         if (newFrame)
             images++;
-        e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+        e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+        e.Graphics.InterpolationMode = quality == 0
+            ? System.Drawing.Drawing2D.InterpolationMode.Low : System.Drawing.Drawing2D.InterpolationMode.Bilinear;
         if (rotation == 0)
             e.Graphics.DrawImage(frame, r);
         else
@@ -739,14 +768,15 @@ sealed class Viewer : Form
             e.Graphics.DrawImage(frame,
                                  new[] { corners[rotation], corners[(rotation + 1) % 4], corners[(rotation + 3) % 4] });
         }
-        if (editing || (mapActive && showMarkers))
+        e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+        if (editing || (showMarkers && quick.Count > 0))
             DrawQuick(e.Graphics, r);
         bool waiting = VideoDelayed(streamClock.ElapsedMilliseconds, System.Threading.Interlocked.Read(ref lastFrame));
         if (fullscreen || waiting)
         {
-            var bar = new Rectangle(0, ClientSize.Height - 26, ClientSize.Width - (editing ? editor.Width : 0), 26);
+            var bar = new Rectangle(0, videoSurface.Height - 26, videoSurface.Width, 26);
             TextRenderer.DrawText(e.Graphics, (waiting ? "Esperando vídeo USB   ·   " : "") +
-                                  videoBackend + (nativeSize ? " nativo" : " 720p") +
+                                  videoBackend + " " + QualityLabels[quality] +
                                   "   ·   F10 Calidad   ·   F11 / Esc Salir",
                                   Font, bar, Color.White, BackColor, TextFormatFlags.HorizontalCenter);
         }
@@ -913,7 +943,7 @@ sealed class Viewer : Form
             {
                 quick[dragging] = Hid(Inside(e.Location, VideoRect()), VideoRect(), rotation);
                 UpdateEditor();
-                Invalidate();
+                videoSurface.Invalidate();
             }
             return;
         }
@@ -954,7 +984,7 @@ sealed class Viewer : Form
     const Keys Joystick = Keys.F1, Aim = Keys.F2;
     static readonly Color PanelColor = Color.FromArgb(24, 32, 47), ControlColor = Color.FromArgb(36, 49, 70),
                           AccentColor = Color.FromArgb(113, 221, 246);
-    bool editing, mapActive, showMarkers, aiming, cursorLocked, joystickStarting, aimToggleDown;
+    bool editing, mapActive, showMarkers = true, aiming, cursorLocked, joystickStarting, aimToggleDown;
     bool rotationReady;
     Point? target;
     Keys held, tool, dragging, selected, rebinding;
@@ -983,7 +1013,8 @@ sealed class Viewer : Form
         AddViewerButton(commandsBar, new Button(), "Girar · F6", RotateVideo, 105);
         AddViewerButton(commandsBar, mapButton, "Mapear · F5", () => QuickMode(false), 128);
         AddViewerButton(commandsBar, cancelButton, "Cancelar", () => QuickMode(true), 89);
-        AddViewerButton(commandsBar, new Button(), "Pantalla completa · F11", ToggleFullscreen, 188);
+        AddViewerButton(commandsBar, new Button(), "Pantalla completa · F11", ToggleFullscreen, 184);
+        AddViewerButton(commandsBar, keysButton, "Ocultar teclas · F1", ToggleMarkers, 143);
 
         AddEditorLabel(new Label(), "Editor de controles", 30, Color.White, true);
         AddEditorLabel(new Label(), "Añadir al juego", 25, AccentColor, false);
@@ -1009,10 +1040,11 @@ sealed class Viewer : Form
         // Dock the command bar above the editor and the video.
         commandsBar.SendToBack();
         AllowDrop = true;
-        DragOver += (s, e) =>
+        videoSurface.AllowDrop = true;
+        DragEventHandler dragOver = (s, e) =>
             e.Effect = editing && frame != null && message == null && e.Data.GetDataPresent(MappingDragFormat) &&
                        VideoRect().Contains(PointToClient(new Point(e.X, e.Y))) ? DragDropEffects.Copy : DragDropEffects.None;
-        DragDrop += (s, e) =>
+        DragEventHandler dragDrop = (s, e) =>
         {
             int key;
             if (editing && frame != null && message == null &&
@@ -1020,12 +1052,25 @@ sealed class Viewer : Form
                 (key == (int)Keys.None || key == (int)Joystick || key == (int)Aim || key == (int)Keys.LButton))
                 PlaceControl((Keys)key, PointToClient(new Point(e.X, e.Y)));
         };
+        DragOver += dragOver;
+        videoSurface.DragOver += dragOver;
+        DragDrop += dragDrop;
+        videoSurface.DragDrop += dragDrop;
         joystickTimer.Tick += (s, e) =>
         {
             joystickTimer.Stop();
             joystickStarting = false;
             UpdateJoystick();
         };
+    }
+
+    readonly Button keysButton = new Button();
+
+    void ToggleMarkers()
+    {
+        showMarkers = !showMarkers;
+        keysButton.Text = showMarkers ? "Ocultar teclas · F1" : "Mostrar teclas · F1";
+        videoSurface.Invalidate();
     }
 
     const string MappingDragFormat = "AlexMobile.USB.Control";
@@ -1093,12 +1138,13 @@ sealed class Viewer : Form
         target = null;
         rebinding = Keys.None;
         UpdateEditor();
-        Invalidate();
+        videoSurface.Invalidate();
     }
 
     void SetEditing(bool active)
     {
         editing = editor.Visible = cancelButton.Visible = active;
+        keysButton.Visible = !active;
         dragging = selected = rebinding = Keys.None;
         Capture = false;
         mapButton.Text = editing ? "Guardar · F5" : "Mapear · F5";
@@ -1122,7 +1168,7 @@ sealed class Viewer : Form
         cameraSettings.Visible = editing && selected == Aim;
         editorHint.Text = hint ?? (target.HasValue ? "Pulsa la tecla para asignar el toque."
                                    : tool != Keys.None ? "Haz clic en el centro de " + ControlLabel(tool) + "."
-                                   : "Arrastra al juego o haz clic en el vídeo para colocar.");
+                                   : "Elige Tecla, haz clic en el juego y pulsa la tecla que quieres asignar.");
     }
 
     void RebindSelected()
@@ -1133,7 +1179,7 @@ sealed class Viewer : Form
             rebinding = selected;
             target = quick[selected];
             UpdateEditor("Pulsa la nueva tecla.");
-            Invalidate();
+            videoSurface.Invalidate();
         }
     }
 
@@ -1415,7 +1461,7 @@ sealed class Viewer : Form
             }
         }
         UpdateEditor();
-        Invalidate();
+        videoSurface.Invalidate();
     }
 
     void PlaceControl(Keys key, Point location)
@@ -1438,7 +1484,7 @@ sealed class Viewer : Form
         else
             quick[key] = point;
         UpdateEditor();
-        Invalidate();
+        videoSurface.Invalidate();
     }
 
     void AssignTap(Keys key)
@@ -1543,7 +1589,7 @@ sealed class Viewer : Form
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         // These commands must also work when a mapping button or the sensitivity field has focus.
-        if (keyData == Keys.F6 || keyData == Keys.F5 || keyData == Keys.F11 ||
+        if (keyData == Keys.F6 || keyData == Keys.F5 || keyData == Keys.F10 || keyData == Keys.F11 ||
             (editing && (keyData == Keys.Escape || (target.HasValue && keyData == Keys.Enter))))
         {
             OnKeyDown(new KeyEventArgs(keyData));
@@ -1561,8 +1607,8 @@ sealed class Viewer : Form
         }
         if (e.KeyCode == Keys.F10)
         {
-            nativeSize = !nativeSize;
-            RequestFrame();
+            quality = (quality + 1) % QualityLabels.Length;
+            videoSurface.Invalidate();
             return;
         }
         if (e.KeyCode == Keys.F12)
@@ -1615,13 +1661,12 @@ sealed class Viewer : Form
                     MessageBox.Show(this, "No se pudo leer el mapa de teclas.", "Alex Mobile");
                 }
             }
-            Invalidate();
+            videoSurface.Invalidate();
             return;
         }
         if (e.KeyCode == Keys.F1)
         {
-            showMarkers = !showMarkers;
-            Invalidate();
+            ToggleMarkers();
             return;
         }
         if (e.KeyCode == Keys.F7)

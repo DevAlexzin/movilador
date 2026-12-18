@@ -37,6 +37,9 @@ class Tests
             Rectangle portrait = viewer.VideoRect();
             Check(editor.Visible && portrait.Right <= editor.Left && portrait.Top >= commands.Bottom,
                   "panel lateral fuera del vídeo");
+            var surface = viewer.Controls.Cast<Control>().Single(c => c.Dock == DockStyle.Fill);
+            Check(!surface.Bounds.IntersectsWith(editor.Bounds) && !surface.Bounds.IntersectsWith(commands.Bounds),
+                  "superficie de vídeo separada de los botones");
             Point touch = new Point(portrait.Left + portrait.Width / 3, portrait.Top + portrait.Height / 4);
             ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, touch.X, touch.Y, 0));
             var processKey = typeof(Viewer).GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -64,6 +67,10 @@ class Tests
             Point stored = Viewer.Hid(moved, landscape, 1);
             Check(!editor.Visible && File.ReadAllLines(path).Contains((int)Keys.E + "," + stored.X + "," + stored.Y),
                   "arrastrar, reasignar y guardar tras girar");
+            var overlay = commands.Controls.OfType<Button>().Single(b => b.Text == "Ocultar teclas · F1");
+            overlay.PerformClick();
+            Check(overlay.Text == "Mostrar teclas · F1", "mostrar y ocultar teclas desde la barra");
+            overlay.PerformClick();
 
             rotate.PerformClick();
             Application.DoEvents();
@@ -184,11 +191,13 @@ class Tests
                 var point=new System.Drawing.Point(200,300);
                 Check(Viewer.Marker(Viewer.Hid(point,rect,turn),rect,turn)==point,"posición de tecla tras giro "+turn);
             }
-            Check(Viewer.OutputSize(1920, 1080, false) == new System.Drawing.Size(1280, 720) &&
-                  Viewer.OutputSize(1170, 2532, false) == new System.Drawing.Size(591, 1280) &&
-                  Viewer.OutputSize(640, 360, false) == new System.Drawing.Size(640, 360) &&
-                  Viewer.OutputSize(1920, 1080, true) == new System.Drawing.Size(1920, 1080),
-                  "720p horizontal y vertical sin ampliar vídeo");
+            Check(Viewer.OutputSize(1920, 1080, 540) == new Size(960, 540) &&
+                  Viewer.OutputSize(1170, 2532, 540) == new Size(444, 960) &&
+                  Viewer.OutputSize(1920, 1080, 720) == new Size(1280, 720) &&
+                  Viewer.OutputSize(1170, 2532, 720) == new Size(591, 1280) &&
+                  Viewer.OutputSize(640, 360, 540) == new Size(640, 360) &&
+                  Viewer.OutputSize(1920, 1080, 0) == new Size(1920, 1080),
+                  "540p, 720p y nativo sin ampliar vídeo");
             var area = new System.Drawing.Rectangle(20, 40, 1000, 500);
             var center = new System.Drawing.Point(300, 300);
             Check(Viewer.StickPoint(center, 0, -1, area) == new System.Drawing.Point(300, 265) &&
