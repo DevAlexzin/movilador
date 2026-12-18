@@ -1,6 +1,8 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Windows.Forms;
 namespace AlexMobile
 {
@@ -11,6 +13,93 @@ class Tests
         if (!value)
             throw new Exception(label);
         Console.WriteLine("OK " + label);
+    }
+
+    static void ViewerEvent(Viewer viewer, string method, EventArgs args)
+    {
+        typeof(Viewer).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)
+                      .Invoke(viewer, new object[] { args });
+        Application.DoEvents();
+    }
+
+    static void TestLiveEditor()
+    {
+        using (var viewer = new Viewer(false, new Bitmap(360, 720)))
+        {
+            viewer.Show();
+            Application.DoEvents();
+            var commands = viewer.Controls.OfType<FlowLayoutPanel>().Single(c => c.Dock == DockStyle.Top);
+            var editor = viewer.Controls.OfType<FlowLayoutPanel>().Single(c => c.Dock == DockStyle.Right);
+            var rotate = commands.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Girar"));
+            Check(rotate.Visible && viewer.VideoRect().Height > viewer.VideoRect().Width, "giro visible en el visor");
+
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            Rectangle portrait = viewer.VideoRect();
+            Check(editor.Visible && portrait.Right <= editor.Left && portrait.Top >= commands.Bottom,
+                  "panel lateral fuera del vídeo");
+            Point touch = new Point(portrait.Left + portrait.Width / 3, portrait.Top + portrait.Height / 4);
+            ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, touch.X, touch.Y, 0));
+            var processKey = typeof(Viewer).GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic);
+            Check((bool)processKey.Invoke(viewer, new object[] { new Message(), Keys.F6 }), "F6 durante la asignación");
+            Application.DoEvents();
+            Rectangle landscape = viewer.VideoRect();
+            Check(editor.Visible && landscape.Width > landscape.Height, "giro sin cerrar el editor");
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.Q));
+            Point marker = Viewer.Marker(Viewer.Hid(touch, portrait, 0), landscape, 1);
+            ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, marker.X, marker.Y, 0));
+            Point moved = new Point(marker.X - 38, marker.Y + 22);
+            ViewerEvent(viewer, "OnMouseMove", new MouseEventArgs(MouseButtons.Left, 0, moved.X, moved.Y, 0));
+            ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, moved.X, moved.Y, 0));
+            editor.Controls.OfType<Button>().Single(b => b.Text == "Cambiar tecla").PerformClick();
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.E));
+            Point aim = viewer.PointToScreen(new Point(landscape.Left + landscape.Width / 4,
+                                                       landscape.Top + landscape.Height / 4));
+            var dragData = new DataObject("AlexMobile.USB.Control", ((int)Keys.F2).ToString());
+            ViewerEvent(viewer, "OnDragDrop", new DragEventArgs(dragData, 0, aim.X, aim.Y, DragDropEffects.Copy,
+                                                                DragDropEffects.Copy));
+            Check(editor.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<NumericUpDown>())
+                        .Count(input => input.Visible) == 2, "arrastrar cámara abre sus opciones");
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            string path = Path.Combine(Engine.Root, "teclas-usb-vertical.txt");
+            Point stored = Viewer.Hid(moved, landscape, 1);
+            Check(!editor.Visible && File.ReadAllLines(path).Contains((int)Keys.E + "," + stored.X + "," + stored.Y),
+                  "arrastrar, reasignar y guardar tras girar");
+
+            rotate.PerformClick();
+            Application.DoEvents();
+            Check(viewer.VideoRect().Height > viewer.VideoRect().Width, "botón de giro con el mapa guardado");
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            Point saved = Viewer.Marker(stored, viewer.VideoRect(), 2);
+            ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Right, 1, saved.X, saved.Y, 0));
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.Escape));
+            Check(!editor.Visible && File.ReadAllLines(path).Contains((int)Keys.E + "," + stored.X + "," + stored.Y),
+                  "cancelar conserva el mapa guardado");
+            viewer.Close();
+        }
+        string previousMap = Path.Combine(Engine.Root, "teclas-usb-horizontal-1.txt");
+        string legacyEntry = (int)Keys.G + ",4000,7100";
+        File.WriteAllLines(previousMap, new[] { "sens,43,15", legacyEntry });
+        using (var viewer = new Viewer(false, new Bitmap(720, 360)))
+        {
+            viewer.Show();
+            Application.DoEvents();
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            Check(File.ReadAllLines(Path.Combine(Engine.Root, "teclas-usb-horizontal.txt")).Contains(legacyEntry) &&
+                  File.ReadAllLines(previousMap).Contains(legacyEntry), "conservar mapas guardados por giro");
+            viewer.Close();
+        }
+        using (var viewer = new Viewer(false, new Bitmap(360, 720)))
+        {
+            viewer.Show();
+            Application.DoEvents();
+            var commands = viewer.Controls.OfType<FlowLayoutPanel>().Single(c => c.Dock == DockStyle.Top);
+            commands.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Girar")).PerformClick();
+            string path = Path.Combine(Engine.Root, "visor-usb-giro-vertical.txt");
+            Check(viewer.VideoRect().Width > viewer.VideoRect().Height && File.ReadAllText(path) == "3",
+                  "el visor recupera la rotación guardada");
+            viewer.Close();
+        }
     }
     [STAThread]
     static void Main(string[] args)
@@ -215,6 +304,7 @@ class Tests
             Check(Wda.Gesture(new Binding(), new System.Drawing.Size(401, 201), 100).Contains("\"x\":200"),
                   "WDA toque");
             Application.EnableVisualStyles();
+            TestLiveEditor();
             using (var viewer = new Viewer(false))
             {
                 viewer.Show();

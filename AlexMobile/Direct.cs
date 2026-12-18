@@ -191,8 +191,8 @@ public partial class Dashboard
         Txt(b, "02    Imagen, sonido y controles", 20, 12, 724, 36, 20, true);
         Txt(b,
             "El visor incluye HEVC y audio. Usa el ratón para tocar y deslizar sobre la pantalla.\n" +
-                "F6 gira la imagen, F7 silencia, F8 activa la escritura y F9 vuelve al inicio del iPhone.\n" +
-                "F5 abre el mapeador, F11 alterna pantalla completa y F12 prueba la GPU durante la transmisión.",
+                "Girar en el visor (F6) corrige la orientación. F11 alterna pantalla completa.\n" +
+                "Mapear (F5) abre el panel lateral. Coloca los controles sobre el vídeo y pulsa Guardar.",
             20, 50, 734, 78, 15, false, true);
         launchLink = Btn(b, "Iniciar transmisión", 20, 150, 216, () => Run(StartLink), true);
         Btn(b, "Mapear teclas", 250, 150, 207,
