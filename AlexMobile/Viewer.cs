@@ -32,7 +32,7 @@ sealed class Viewer : Form
 
     readonly object sync = new object();
     readonly object inputLock = new object();
-    readonly Queue<string> commands = new Queue<string>();
+    readonly LinkedList<string> commands = new LinkedList<string>();
     string latestMove;
     bool inputClosed;
     readonly List<int> pressed = new List<int>();
@@ -728,9 +728,9 @@ sealed class Viewer : Form
             else
             {
                 if (latestMove != null)
-                    commands.Enqueue(latestMove);
+                    commands.AddLast(latestMove);
                 latestMove = null;
-                commands.Enqueue(command);
+                commands.AddLast(command);
                 inputClosed = command == "stop";
             }
             System.Threading.Monitor.Pulse(inputLock);
@@ -750,7 +750,10 @@ sealed class Viewer : Form
                     while (commands.Count == 0 && latestMove == null)
                         System.Threading.Monitor.Wait(inputLock);
                     if (commands.Count > 0)
-                        command = commands.Dequeue();
+                    {
+                        command = commands.First.Value;
+                        commands.RemoveFirst();
+                    }
                     else
                     {
                         command = latestMove;

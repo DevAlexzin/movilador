@@ -1,4 +1,4 @@
-# Alex Mobile 1.5.6 · DevAlexzin
+# Alex Mobile 1.5.7 · DevAlexzin
 
 Aplicación independiente para ver y controlar un Android desde Windows 10 u 11 con .NET Framework 4.8. Usa [scrcpy 5.1 de Genymobile](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) y ADB. El [motor USB incluido](native/README.md) para iOS 27 combina un visor de Alex Mobile, bibliotecas de iPhone Link y FFmpeg. Entre las alternativas se incluye [iMirror preview 1](https://github.com/phh235/iphone-mirror-windows/releases/tag/v0.1.0-preview.1), aplicación externa para Windows x64.
 
@@ -142,3 +142,5 @@ xvfb-run -a ./test.sh /ruta/scrcpy-win32-v5.1.zip /ruta/scrcpy-win64-v5.1.zip /r
 ```
 
 El [directorio native](native/README.md) contiene las fuentes, las licencias y las instrucciones de compilación del motor USB. Las pruebas comprueban argumentos, lectura de dispositivos simulados, perfiles, gestos, rechazo de paquetes alterados y navegación. La captura se tomó con Mono. Quedan pendientes las pruebas nativas de instalación, vídeo, audio y control con Windows y un móvil físico.
+
+Para compilar un instalador destinado a Windows, asigna a `NET48_REFERENCE_ASSEMBLIES` la ruta absoluta al directorio `build/.NETFramework/v4.8` de las referencias oficiales de Microsoft y ejecuta `./build.sh`. Así el compilador usa los contratos de ensamblado de .NET Framework 4.8. [Microsoft.NETFramework.ReferenceAssemblies.net48](https://www.nuget.org/packages/Microsoft.NETFramework.ReferenceAssemblies.net48)
