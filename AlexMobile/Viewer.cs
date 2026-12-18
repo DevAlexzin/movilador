@@ -205,6 +205,7 @@ sealed class Viewer : Form
             Text = "Alex Mobile   ·   USB   ·   " + count + " FPS   ·   " + (muted ? "Silencio" : sound) +
                    "   ·   " + videoBackend + " " + QualityLabels[quality] +
                    "   ·   F4 " + (mapActive ? "Pausar mapa" : "Activar mapa") +
+                   (aiming ? "   ·   Liberar cursor: " + ShortcutLabel(releaseKey) : "") +
                    "   ·   F10 Calidad";
             if (fullscreen || waiting)
                 videoSurface.Invalidate();
@@ -219,11 +220,17 @@ sealed class Viewer : Form
         videoSurface.MouseDown += (s, e) => OnMouseDown(InViewer(e));
         videoSurface.MouseMove += (s, e) => OnMouseMove(InViewer(e));
         videoSurface.MouseUp += (s, e) => OnMouseUp(InViewer(e));
+        videoSurface.Resize += (s, e) => PositionProperties();
         Controls.Add(videoSurface);
         videoSurface.BringToFront();
+        properties.BringToFront();
         if (connect)
             Shown += (s, e) => Start();
-        Deactivate += (s, e) => Release();
+        Deactivate += (s, e) =>
+        {
+            aimReleaseDown = Keys.None;
+            Release();
+        };
         MouseCaptureChanged += (s, e) =>
         {
             if (!Capture && touching && held == Keys.None)
@@ -772,12 +779,13 @@ sealed class Viewer : Form
         if (editing || (showMarkers && quick.Count > 0))
             DrawQuick(e.Graphics, r);
         bool waiting = VideoDelayed(streamClock.ElapsedMilliseconds, System.Threading.Interlocked.Read(ref lastFrame));
-        if (fullscreen || waiting)
+        if (fullscreen || waiting || aiming)
         {
             var bar = new Rectangle(0, videoSurface.Height - 26, videoSurface.Width, 26);
             TextRenderer.DrawText(e.Graphics, (waiting ? "Esperando vídeo USB   ·   " : "") +
                                   videoBackend + " " + QualityLabels[quality] +
-                                  "   ·   F10 Calidad   ·   F11 / Esc Salir",
+                                  (aiming ? "   ·   Liberar cursor: " + ShortcutLabel(releaseKey) :
+                                            "   ·   F10 Calidad   ·   F11 / Esc Salir"),
                                   Font, bar, Color.White, BackColor, TextFormatFlags.HorizontalCenter);
         }
     }
@@ -973,21 +981,34 @@ sealed class Viewer : Form
             Lift();
     }
     readonly Dictionary<Keys, Point> quick = new Dictionary<Keys, Point>();
+    readonly Dictionary<Keys, int> markerSizes = new Dictionary<Keys, int>();
     readonly HashSet<Keys> movement = new HashSet<Keys>();
     readonly Timer joystickTimer = new Timer { Interval = 35 };
     readonly FlowLayoutPanel commandsBar = new FlowLayoutPanel();
+    readonly Panel editorHost = new Panel();
     readonly FlowLayoutPanel editor = new FlowLayoutPanel();
+    readonly FlowLayoutPanel properties = new FlowLayoutPanel();
     readonly NumericUpDown horizontal = new NumericUpDown(), vertical = new NumericUpDown();
     readonly Label editorHint = new Label(), selection = new Label();
     readonly Button mapButton = new Button(), cancelButton = new Button(), rebindButton = new Button(), removeButton = new Button();
     readonly FlowLayoutPanel cameraSettings = new FlowLayoutPanel();
+    readonly FlowLayoutPanel sizeSettings = new FlowLayoutPanel();
+    readonly NumericUpDown markerSize = new NumericUpDown();
+    readonly TrackBar markerSizeSlider = new TrackBar();
+    readonly Button aimKeyButton = new Button(), releaseKeyButton = new Button();
     const Keys Joystick = Keys.F1, Aim = Keys.F2;
     static readonly Color PanelColor = Color.FromArgb(24, 32, 47), ControlColor = Color.FromArgb(36, 49, 70),
-                          AccentColor = Color.FromArgb(113, 221, 246);
+                          AccentColor = Color.FromArgb(113, 221, 246),
+                          EditorPaper = Color.FromArgb(246, 249, 248), EditorInk = Color.FromArgb(32, 37, 41),
+                          EditorWine = Color.FromArgb(104, 20, 54);
     bool editing, mapActive, showMarkers = true, aiming, cursorLocked, joystickStarting, aimToggleDown;
     bool rotationReady;
+    bool syncingMarkerSize, propertiesOpen;
+    enum CameraShortcut { None, Toggle, Release }
+    CameraShortcut choosingShortcut;
     Point? target;
     Keys held, tool, dragging, selected, rebinding;
+    Keys aimKey = Keys.C, releaseKey = Keys.Escape, aimReleaseDown;
     PointF aimPosition;
     string SourceOrientation => frame != null && frame.Width > frame.Height ? "horizontal" : "vertical";
     string MapFile => Path.Combine(Engine.Root, "teclas-usb-" + SourceOrientation + ".txt");
@@ -995,14 +1016,24 @@ sealed class Viewer : Form
 
     void CreateEditor()
     {
-        editor.Dock = DockStyle.Right;
-        editor.Width = 238;
+        editorHost.Dock = DockStyle.Right;
+        editorHost.Width = 238;
+        editorHost.BackColor = EditorPaper;
+        editor.Dock = DockStyle.Fill;
         editor.Padding = new Padding(12);
         editor.FlowDirection = FlowDirection.TopDown;
         editor.WrapContents = false;
         editor.AutoScroll = true;
-        editor.BackColor = PanelColor;
-        Controls.Add(editor);
+        editor.BackColor = EditorPaper;
+        editorHost.Controls.Add(editor);
+        var footer = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 43, Padding = new Padding(12, 3, 0, 0) };
+        editorHost.Controls.Add(footer);
+        var saveEditor = new Button();
+        AddViewerButton(footer, new Button(), "Restablecer", RestoreEditor, 96);
+        AddViewerButton(footer, saveEditor, "Guardar", () => QuickMode(false), 95);
+        saveEditor.BackColor = EditorWine;
+        saveEditor.ForeColor = Color.White;
+        Controls.Add(editorHost);
 
         commandsBar.Dock = DockStyle.Top;
         commandsBar.Height = 42;
@@ -1016,26 +1047,77 @@ sealed class Viewer : Form
         AddViewerButton(commandsBar, new Button(), "Pantalla completa · F11", ToggleFullscreen, 184);
         AddViewerButton(commandsBar, keysButton, "Ocultar teclas · F1", ToggleMarkers, 143);
 
-        AddEditorLabel(new Label(), "Editor de controles", 30, Color.White, true);
-        AddEditorLabel(new Label(), "Añadir al juego", 25, AccentColor, false);
-        var tools = new FlowLayoutPanel { Width = 192, Height = 80, Margin = Padding.Empty };
+        AddEditorLabel(new Label(), "Controles", 30, EditorInk, true);
+        AddEditorLabel(new Label(), "Agregar controles", 25, EditorInk, true);
+        var tools = new FlowLayoutPanel { Width = 196, Height = 106, Margin = Padding.Empty };
         editor.Controls.Add(tools);
-        AddToolButton(tools, "Tecla", Keys.None);
-        AddToolButton(tools, "WASD", Joystick);
-        AddToolButton(tools, "Cámara", Aim);
-        AddToolButton(tools, "Disparo", Keys.LButton);
-        AddEditorLabel(editorHint, "", 60, Color.FromArgb(175, 196, 220), false);
-        AddEditorLabel(new Label(), "Control seleccionado", 25, AccentColor, false);
-        AddEditorLabel(selection, "", 48, Color.White, false);
-        AddViewerButton(editor, rebindButton, "Cambiar tecla", RebindSelected, 190);
-        AddViewerButton(editor, removeButton, "Eliminar control", () => RemoveControl(selected), 190);
+        AddToolButton(tools, "⊙", "Tecla", Keys.None);
+        AddToolButton(tools, "✥", "WASD", Joystick);
+        AddToolButton(tools, "◈", "Cámara", Aim);
+        AddToolButton(tools, "⊕", "Disparo", Keys.LButton);
+        AddEditorLabel(editorHint, "", 60, Color.FromArgb(80, 87, 91), false);
+        properties.Name = "ControlProperties";
+        properties.Width = 218;
+        properties.Padding = new Padding(7);
+        properties.FlowDirection = FlowDirection.TopDown;
+        properties.WrapContents = false;
+        properties.BackColor = EditorPaper;
+        properties.BorderStyle = BorderStyle.FixedSingle;
+        properties.AutoScroll = true;
+        Controls.Add(properties);
+        var propertiesHeader = new FlowLayoutPanel { Width = 194, Height = 30, Margin = Padding.Empty };
+        propertiesHeader.Controls.Add(new Label { Text = "Propiedades", Width = 141, Height = 27, ForeColor = EditorWine,
+                                                TextAlign = ContentAlignment.MiddleLeft });
+        AddViewerButton(propertiesHeader, new Button(), "×", () =>
+        {
+            propertiesOpen = false;
+            SelectTool(Keys.None);
+        }, 35);
+        properties.Controls.Add(propertiesHeader);
+        selection.Width = 192;
+        selection.Height = 46;
+        selection.ForeColor = EditorInk;
+        properties.Controls.Add(selection);
+        AddViewerButton(properties, rebindButton, "Cambiar tecla", RebindSelected, 190);
+        sizeSettings.Width = 192;
+        sizeSettings.Height = 63;
+        sizeSettings.Controls.Add(new Label { Text = "Tamaño (%)", ForeColor = EditorInk, AutoSize = true,
+                                             Margin = new Padding(2, 7, 0, 0) });
+        ConfigureNumber(markerSize, "Tamaño del control", 60, 200, 100, 0, 5);
+        sizeSettings.Controls.Add(markerSize);
+        markerSizeSlider.AccessibleName = "Deslizador de tamaño";
+        markerSizeSlider.Minimum = 60;
+        markerSizeSlider.Maximum = 200;
+        markerSizeSlider.SmallChange = 5;
+        markerSizeSlider.LargeChange = 20;
+        markerSizeSlider.TickStyle = TickStyle.None;
+        markerSizeSlider.AutoSize = false;
+        markerSizeSlider.Size = new Size(176, 23);
+        sizeSettings.Controls.Add(markerSizeSlider);
+        markerSizeSlider.ValueChanged += (s, e) =>
+        {
+            if (!syncingMarkerSize)
+                markerSize.Value = markerSizeSlider.Value;
+        };
+        markerSize.ValueChanged += (s, e) =>
+        {
+            if (syncingMarkerSize || !editing || !quick.ContainsKey(selected))
+                return;
+            markerSizes[selected] = (int)markerSize.Value;
+            markerSizeSlider.Value = (int)markerSize.Value;
+            videoSurface.Invalidate();
+        };
+        AddViewerButton(properties, aimKeyButton, "", () => ChooseShortcut(CameraShortcut.Toggle), 190);
+        AddViewerButton(properties, releaseKeyButton, "", () => ChooseShortcut(CameraShortcut.Release), 190);
         cameraSettings.Width = 192;
         cameraSettings.Height = 62;
-        cameraSettings.Controls.Add(new Label { Text = "Sensibilidad de cámara", ForeColor = AccentColor,
+        cameraSettings.Controls.Add(new Label { Text = "Sensibilidad de cámara", ForeColor = EditorWine,
                                                Width = 186, Height = 24 });
         AddSensitivity("X", horizontal, 0.43m);
         AddSensitivity("Y", vertical, 0.15m);
-        editor.Controls.Add(cameraSettings);
+        properties.Controls.Add(cameraSettings);
+        properties.Controls.Add(sizeSettings);
+        AddViewerButton(properties, removeButton, "Eliminar · Supr", () => RemoveControl(selected), 190);
         SetEditing(false);
         // Dock the command bar above the editor and the video.
         commandsBar.SendToBack();
@@ -1074,12 +1156,15 @@ sealed class Viewer : Form
     }
 
     const string MappingDragFormat = "AlexMobile.USB.Control";
-    void AddToolButton(FlowLayoutPanel tools, string text, Keys key)
+    void AddToolButton(FlowLayoutPanel tools, string glyph, string text, Keys key)
     {
         var button = new Button();
         bool dragged = false;
         Point start = Point.Empty;
-        AddViewerButton(tools, button, text, () => { if (!dragged) SelectTool(key); }, 90);
+        AddViewerButton(tools, button, glyph + "\n" + text, () => { if (!dragged) SelectTool(key); }, 59);
+        button.AccessibleName = text;
+        button.Height = 46;
+        button.Font = new Font(Font.FontFamily, 9);
         button.MouseDown += (s, e) => { dragged = false; start = e.Location; };
         button.MouseMove += (s, e) =>
         {
@@ -1110,26 +1195,33 @@ sealed class Viewer : Form
         button.Size = new Size(width, 33);
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderSize = 0;
-        button.BackColor = ControlColor;
-        button.ForeColor = Color.White;
+        bool command = parent == commandsBar;
+        button.BackColor = command ? ControlColor : Color.FromArgb(228, 236, 234);
+        button.ForeColor = command ? Color.White : EditorWine;
         button.Click += (s, e) => { action(); ActiveControl = null; Focus(); };
         parent.Controls.Add(button);
     }
 
     void AddSensitivity(string label, NumericUpDown input, decimal initial)
     {
-        cameraSettings.Controls.Add(new Label { Text = label, ForeColor = Color.White, AutoSize = true,
+        cameraSettings.Controls.Add(new Label { Text = label, ForeColor = EditorInk, AutoSize = true,
                                                Margin = new Padding(4, 6, 0, 0) });
-        input.AccessibleName = "Sensibilidad " + label;
-        input.BackColor = ControlColor;
-        input.ForeColor = Color.White;
-        input.Minimum = 0.01m;
-        input.Maximum = 5m;
-        input.DecimalPlaces = 2;
-        input.Increment = 0.01m;
+        ConfigureNumber(input, "Sensibilidad " + label, 0.01m, 5m, initial, 2, 0.01m);
+        cameraSettings.Controls.Add(input);
+    }
+
+    void ConfigureNumber(NumericUpDown input, string label, decimal minimum, decimal maximum, decimal initial,
+                         int decimals, decimal increment)
+    {
+        input.AccessibleName = label;
+        input.BackColor = Color.White;
+        input.ForeColor = EditorInk;
+        input.Minimum = minimum;
+        input.Maximum = maximum;
+        input.DecimalPlaces = decimals;
+        input.Increment = increment;
         input.Width = 58;
         input.Value = initial;
-        cameraSettings.Controls.Add(input);
     }
 
     void SelectTool(Keys selected)
@@ -1137,19 +1229,21 @@ sealed class Viewer : Form
         tool = selected;
         target = null;
         rebinding = Keys.None;
+        choosingShortcut = CameraShortcut.None;
         UpdateEditor();
         videoSurface.Invalidate();
     }
 
     void SetEditing(bool active)
     {
-        editing = editor.Visible = cancelButton.Visible = active;
+        editing = editorHost.Visible = cancelButton.Visible = active;
         keysButton.Visible = !active;
         dragging = selected = rebinding = Keys.None;
+        propertiesOpen = false;
         Capture = false;
         mapButton.Text = editing ? "Guardar · F5" : "Mapear · F5";
-        mapButton.BackColor = editing ? AccentColor : ControlColor;
-        mapButton.ForeColor = editing ? PanelColor : Color.White;
+        mapButton.BackColor = editing ? EditorWine : ControlColor;
+        mapButton.ForeColor = Color.White;
         SelectTool(Keys.None);
     }
 
@@ -1163,12 +1257,53 @@ sealed class Viewer : Form
             var coords = Marker(point, new Rectangle(0, 0, 101, 101), rotation);
             selection.Text += "\nX " + coords.X + "%   Y " + coords.Y + "%";
         }
-        rebindButton.Visible = editing && CanTap(selected);
-        removeButton.Visible = editing && hasSelection;
-        cameraSettings.Visible = editing && selected == Aim;
+        rebindButton.Visible = CanTap(selected);
+        removeButton.Visible = hasSelection;
+        sizeSettings.Visible = hasSelection;
+        syncingMarkerSize = true;
+        markerSize.Value = MarkerScale(selected);
+        markerSizeSlider.Value = (int)markerSize.Value;
+        syncingMarkerSize = false;
+        aimKeyButton.Visible = selected == Aim;
+        aimKeyButton.Text = choosingShortcut == CameraShortcut.Toggle ? "Pulsa una tecla…" :
+                            "Iniciar / detener · " + ShortcutLabel(aimKey);
+        releaseKeyButton.Visible = selected == Aim;
+        releaseKeyButton.Text = choosingShortcut == CameraShortcut.Release ? "Pulsa una tecla…" :
+                                "Liberar cursor · " + ShortcutLabel(releaseKey);
+        cameraSettings.Visible = selected == Aim;
         editorHint.Text = hint ?? (target.HasValue ? "Pulsa la tecla para asignar el toque."
                                    : tool != Keys.None ? "Haz clic en el centro de " + ControlLabel(tool) + "."
-                                   : "Elige Tecla, haz clic en el juego y pulsa la tecla que quieres asignar.");
+                                   : "Arrastra un control al juego. Selecciona su marca para editarla.");
+        PositionProperties();
+    }
+
+    void PositionProperties()
+    {
+        bool visible = editing && propertiesOpen && frame != null && quick.ContainsKey(selected);
+        properties.Visible = visible;
+        if (!visible)
+            return;
+        var canvas = videoSurface.Bounds;
+        var marker = Marker(quick[selected], VideoRect(), rotation);
+        int margin = MarkerRadius(selected) + 22;
+        int height = Math.Max(1, Math.Min(canvas.Height - 12, selected == Aim ? 362 : 252));
+        int right = marker.X + margin;
+        int left = marker.X - margin - properties.Width;
+        int x = right + properties.Width <= canvas.Right - 6 ? right : left;
+        int y = marker.Y - 45;
+        if (x < canvas.Left + 6 && marker.Y + margin + height <= canvas.Bottom - 6)
+        {
+            x = marker.X - properties.Width / 2;
+            y = marker.Y + margin;
+        }
+        else if (x < canvas.Left + 6 && marker.Y - margin - height >= canvas.Top + 6)
+        {
+            x = marker.X - properties.Width / 2;
+            y = marker.Y - margin - height;
+        }
+        x = Math.Max(canvas.Left + 6, Math.Min(canvas.Right - properties.Width - 6, x));
+        y = Math.Max(canvas.Top + 6, Math.Min(canvas.Bottom - height - 6, y));
+        properties.SetBounds(x, y, properties.Width, height);
     }
 
     void RebindSelected()
@@ -1189,6 +1324,78 @@ sealed class Viewer : Form
             return;
         if (selected == key)
             selected = Keys.None;
+        markerSizes.Remove(key);
+        if (dragging == key)
+        {
+            dragging = Keys.None;
+            Capture = false;
+        }
+        SelectTool(Keys.None);
+        UpdateEditor("Control eliminado. Pulsa Guardar para aplicar el cambio.");
+    }
+
+    void RestoreEditor()
+    {
+        try
+        {
+            LoadQuick();
+            selected = Keys.None;
+            propertiesOpen = false;
+            SelectTool(Keys.None);
+            UpdateEditor("Se restauró el mapa guardado.");
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+        {
+            UpdateEditor("No se pudo leer el mapa guardado.");
+        }
+    }
+
+    void ChooseShortcut(CameraShortcut shortcut)
+    {
+        if (choosingShortcut != shortcut)
+        {
+            SelectTool(Keys.None);
+            choosingShortcut = shortcut;
+            UpdateEditor(shortcut == CameraShortcut.Toggle ? "Pulsa la tecla para iniciar o detener la cámara."
+                                                           : "Pulsa la tecla que debe soltar el ratón.");
+        }
+        else
+            SelectTool(Keys.None);
+    }
+
+    static string ShortcutLabel(Keys key)
+    {
+        if (key == Keys.Escape) return "Esc";
+        if (key == Keys.Menu) return "Alt";
+        return ControlLabel(key);
+    }
+
+    static bool CanReleaseWith(Keys key)
+    {
+        return CanToggleAimWith(key) || key == Keys.Escape || key == Keys.Menu;
+    }
+
+    static bool CanToggleAimWith(Keys key) => CanTap(key) || key == Keys.Tab || key == Keys.F2 || key == Keys.F3;
+
+    static bool DirectionKey(Keys key)
+    {
+        return key == Keys.W || key == Keys.A || key == Keys.S || key == Keys.D;
+    }
+
+    void AssignShortcut(Keys key)
+    {
+        bool toggle = choosingShortcut == CameraShortcut.Toggle;
+        if (!(toggle ? CanToggleAimWith(key) : CanReleaseWith(key)) || key == (toggle ? releaseKey : aimKey) ||
+            (key != Aim && quick.ContainsKey(key)) ||
+            (quick.ContainsKey(Joystick) && DirectionKey(key)))
+        {
+            UpdateEditor("Tecla reservada o ya asignada. Pulsa otra tecla.");
+            return;
+        }
+        if (toggle)
+            aimKey = key;
+        else
+            releaseKey = key;
         SelectTool(Keys.None);
     }
 
@@ -1198,9 +1405,9 @@ sealed class Viewer : Form
                          Math.Max(area.Top, Math.Min(area.Bottom - 1, p.Y)));
     }
 
-    internal static Point StickPoint(Point center, int x, int y, Rectangle area)
+    internal static Point StickPoint(Point center, int x, int y, Rectangle area, int scale = 100)
     {
-        double radius = Math.Min(area.Width, area.Height) * 0.07;
+        double radius = Math.Min(area.Width, area.Height) * 0.07 * scale / 100;
         double length = Math.Max(1, Math.Sqrt(x * x + y * y));
         return Inside(new Point(center.X + (int)Math.Round(radius * x / length),
                                 center.Y + (int)Math.Round(radius * y / length)), area);
@@ -1246,7 +1453,7 @@ sealed class Viewer : Form
         if (held != Joystick || joystickStarting)
             return;
         Rectangle area = VideoRect();
-        Point point = StickPoint(Marker(quick[Joystick], area, rotation), x, y, area);
+        Point point = StickPoint(Marker(quick[Joystick], area, rotation), x, y, area, MarkerScale(Joystick));
         SetContact(Joystick, Hid(point, area, rotation));
     }
 
@@ -1278,6 +1485,7 @@ sealed class Viewer : Form
     {
         aiming = active;
         LockAimCursor(active);
+        videoSurface.Invalidate();
     }
 
     void MoveAim(Point mouse)
@@ -1328,6 +1536,9 @@ sealed class Viewer : Form
     void LoadQuick()
     {
         quick.Clear();
+        markerSizes.Clear();
+        aimKey = Keys.C;
+        releaseKey = Keys.Escape;
         horizontal.Value = 0.43m;
         vertical.Value = 0.15m;
         string path = FindPreviousMap();
@@ -1345,10 +1556,22 @@ sealed class Viewer : Form
                 horizontal.Value = x / 100m;
                 vertical.Value = y / 100m;
             }
+            else if (p[0] == "size" && y >= 60 && y <= 200)
+                markerSizes[(Keys)x] = y;
+            else if (p[0] == "release" && CanReleaseWith((Keys)x))
+                releaseKey = (Keys)x;
+            else if (p[0] == "aimKey" && CanToggleAimWith((Keys)x))
+                aimKey = (Keys)x;
             else if (int.TryParse(p[0], out k) && (CanTap((Keys)k) || k == (int)Joystick ||
                                                  k == (int)Aim || k == (int)Keys.LButton))
                 quick[(Keys)k] = new Point(x, y);
         }
+        if ((aimKey != Aim && quick.ContainsKey(aimKey)) ||
+            (quick.ContainsKey(Joystick) && DirectionKey(aimKey)))
+            aimKey = Keys.C;
+        if (releaseKey == aimKey || (releaseKey != Aim && quick.ContainsKey(releaseKey)) ||
+            (quick.ContainsKey(Joystick) && DirectionKey(releaseKey)))
+            releaseKey = Keys.Escape;
     }
 
     string FindPreviousMap()
@@ -1386,9 +1609,15 @@ sealed class Viewer : Form
             if (editing && !cancel)
             {
                 var lines = new List<string> { String.Format(CultureInfo.InvariantCulture, "sens,{0:0},{1:0}",
-                                                             horizontal.Value * 100, vertical.Value * 100) };
+                                                             horizontal.Value * 100, vertical.Value * 100),
+                                               "release," + (int)releaseKey + ",0", "aimKey," + (int)aimKey + ",0" };
                 foreach (var kv in quick)
+                {
                     lines.Add((int)kv.Key + "," + kv.Value.X + "," + kv.Value.Y);
+                    int size = MarkerScale(kv.Key);
+                    if (size != 100)
+                        lines.Add("size," + (int)kv.Key + "," + size);
+                }
                 Directory.CreateDirectory(Engine.Root);
                 string path = MapFile;
                 string temp = path + "." + Guid.NewGuid().ToString("N");
@@ -1422,6 +1651,13 @@ sealed class Viewer : Form
         Rectangle r = VideoRect();
         if (!r.Contains(e.Location))
             return;
+        Point selectedPoint;
+        if (e.Button == MouseButtons.Left && quick.TryGetValue(selected, out selectedPoint) &&
+            DeleteBadge(Marker(selectedPoint, r, rotation), MarkerRadius(selected), r).Contains(e.Location))
+        {
+            RemoveControl(selected);
+            return;
+        }
         Keys near = Keys.None;
         double distance = Double.PositiveInfinity;
         foreach (var kv in quick)
@@ -1451,6 +1687,7 @@ sealed class Viewer : Form
             else if (near != Keys.None)
             {
                 selected = dragging = near;
+                propertiesOpen = true;
                 Capture = true;
                 SelectTool(Keys.None);
             }
@@ -1470,13 +1707,17 @@ sealed class Viewer : Form
         if (!area.Contains(location))
             return;
         if ((key == Joystick && (quick.ContainsKey(Keys.W) || quick.ContainsKey(Keys.A) ||
-                                 quick.ContainsKey(Keys.S) || quick.ContainsKey(Keys.D))) ||
-            (key == Aim && quick.ContainsKey(Keys.C)))
+                                 quick.ContainsKey(Keys.S) || quick.ContainsKey(Keys.D) ||
+                                 (quick.ContainsKey(Aim) && (DirectionKey(releaseKey) || DirectionKey(aimKey))))) ||
+            (key == Aim && ((aimKey != Aim && quick.ContainsKey(aimKey)) ||
+                            (releaseKey != Aim && quick.ContainsKey(releaseKey)) ||
+                            (quick.ContainsKey(Joystick) && (DirectionKey(releaseKey) || DirectionKey(aimKey))))))
         {
             UpdateEditor("Quita las teclas asignadas a " + ControlLabel(key) + " antes de añadir este control.");
             return;
         }
         selected = key;
+        propertiesOpen = key != Keys.None;
         SelectTool(Keys.None);
         var point = Hid(location, area, rotation);
         if (key == Keys.None)
@@ -1491,15 +1732,23 @@ sealed class Viewer : Form
     {
         if (!target.HasValue || !CanTap(key))
             return;
-        if ((quick.ContainsKey(key) && key != rebinding) || (quick.ContainsKey(Aim) && key == Keys.C) ||
-            (quick.ContainsKey(Joystick) && (key == Keys.W || key == Keys.A || key == Keys.S || key == Keys.D)))
+        if ((quick.ContainsKey(key) && key != rebinding) ||
+            (quick.ContainsKey(Aim) && (key == aimKey || key == releaseKey)) ||
+            (quick.ContainsKey(Joystick) && DirectionKey(key)))
         {
             UpdateEditor("Esa tecla ya está en uso. Pulsa otra tecla.");
             return;
         }
         if (rebinding != Keys.None)
+        {
+            int scale = MarkerScale(rebinding);
+            markerSizes.Remove(rebinding);
             quick.Remove(rebinding);
+            if (scale != 100)
+                markerSizes[key] = scale;
+        }
         selected = key;
+        propertiesOpen = true;
         quick[key] = target.Value;
         SelectTool(Keys.None);
     }
@@ -1513,9 +1762,29 @@ sealed class Viewer : Form
         return key >= Keys.D0 && key <= Keys.D9 ? ((char)key).ToString() : key.ToString();
     }
 
-    static int MarkerRadius(Keys key)
+    int MarkerScale(Keys key)
     {
-        return key == Joystick ? 34 : key == Aim || key == Keys.LButton ? 23 : 17;
+        int scale;
+        return markerSizes.TryGetValue(key, out scale) ? scale : 100;
+    }
+
+    int MarkerRadius(Keys key)
+    {
+        int size = key == Joystick ? 34 : key == Aim || key == Keys.LButton ? 23 : 17;
+        return (size * MarkerScale(key) + 50) / 100;
+    }
+
+    static Rectangle DeleteBadge(Point point, int radius, Rectangle area)
+    {
+        const int side = 20;
+        int x = point.X + radius - side / 2;
+        if (x + side > area.Right)
+            x = point.X - radius - side / 2;
+        int y = point.Y - radius - side / 2;
+        if (y < area.Top)
+            y = point.Y + radius - side / 2;
+        return new Rectangle(Math.Max(area.Left, Math.Min(area.Right - side, x)),
+                             Math.Max(area.Top, Math.Min(area.Bottom - side, y)), side, side);
     }
 
     static void DrawMarkerKey(Graphics g, Font font, string key, Point center, int radius, Brush fill, Pen outline)
@@ -1523,7 +1792,7 @@ sealed class Viewer : Form
         var circle = new Rectangle(center.X - radius, center.Y - radius, radius * 2, radius * 2);
         g.FillEllipse(fill, circle);
         g.DrawEllipse(outline, circle);
-        TextRenderer.DrawText(g, key, font, circle, Color.White, TextFormatFlags.HorizontalCenter |
+        TextRenderer.DrawText(g, key, font, circle, EditorInk, TextFormatFlags.HorizontalCenter |
                                                                TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
     }
 
@@ -1532,9 +1801,9 @@ sealed class Viewer : Form
         var state = g.Save();
         g.SetClip(r, System.Drawing.Drawing2D.CombineMode.Intersect);
         g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-        using (var fill = new SolidBrush(Color.FromArgb(editing ? 194 : 128, 13, 23, 38)))
-        using (var outline = new Pen(Color.FromArgb(200, 204, 224, 242)))
-        using (var accent = new Pen(AccentColor, 2))
+        using (var fill = new SolidBrush(Color.FromArgb(editing ? 245 : 205, 252, 253, 253)))
+        using (var outline = new Pen(Color.FromArgb(205, 80, 86, 92)))
+        using (var accent = new Pen(EditorWine, 2))
         foreach (var kv in quick)
         {
             Point p = Marker(kv.Value, r, rotation);
@@ -1543,19 +1812,30 @@ sealed class Viewer : Form
             if (kv.Key == Joystick)
             {
                 g.DrawEllipse(edge, p.X - radius, p.Y - radius, radius * 2, radius * 2);
-                DrawMarkerKey(g, Font, "W", new Point(p.X, p.Y - 22), 10, fill, outline);
-                DrawMarkerKey(g, Font, "A", new Point(p.X - 22, p.Y), 10, fill, outline);
-                DrawMarkerKey(g, Font, "S", new Point(p.X, p.Y + 22), 10, fill, outline);
-                DrawMarkerKey(g, Font, "D", new Point(p.X + 22, p.Y), 10, fill, outline);
+                int offset = radius * 2 / 3, keyRadius = Math.Max(8, radius / 3);
+                DrawMarkerKey(g, Font, "W", new Point(p.X, p.Y - offset), keyRadius, fill, outline);
+                DrawMarkerKey(g, Font, "A", new Point(p.X - offset, p.Y), keyRadius, fill, outline);
+                DrawMarkerKey(g, Font, "S", new Point(p.X, p.Y + offset), keyRadius, fill, outline);
+                DrawMarkerKey(g, Font, "D", new Point(p.X + offset, p.Y), keyRadius, fill, outline);
             }
             else if (kv.Key == Aim || kv.Key == Keys.LButton)
             {
-                DrawMarkerKey(g, Font, kv.Key == Aim ? "C" : "Clic", p, radius, fill, edge);
+                DrawMarkerKey(g, Font, kv.Key == Aim ? ShortcutLabel(aimKey) : "Clic", p, radius, fill, edge);
                 g.DrawLine(edge, p.X - radius - 4, p.Y, p.X - radius + 4, p.Y);
                 g.DrawLine(edge, p.X + radius - 4, p.Y, p.X + radius + 4, p.Y);
             }
             else
                 DrawMarkerKey(g, Font, ControlLabel(kv.Key), p, radius, fill, edge);
+        }
+        Point selectedPoint;
+        if (editing && quick.TryGetValue(selected, out selectedPoint))
+        {
+            Rectangle badge = DeleteBadge(Marker(selectedPoint, r, rotation), MarkerRadius(selected), r);
+            using (var background = new SolidBrush(EditorWine))
+                g.FillEllipse(background, badge);
+            TextRenderer.DrawText(g, "×", Font, badge, Color.White,
+                                  TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                                      TextFormatFlags.NoPadding);
         }
         if (editing && target.HasValue)
         {
@@ -1589,8 +1869,13 @@ sealed class Viewer : Form
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         // These commands must also work when a mapping button or the sensitivity field has focus.
+        Keys key = keyData & Keys.KeyCode;
         if (keyData == Keys.F6 || keyData == Keys.F5 || keyData == Keys.F10 || keyData == Keys.F11 ||
-            (editing && (keyData == Keys.Escape || (target.HasValue && keyData == Keys.Enter))))
+            (editing && (keyData == Keys.Delete || keyData == Keys.Escape ||
+                         (target.HasValue && keyData == Keys.Enter) ||
+                         (choosingShortcut != CameraShortcut.None && (key == Keys.Menu || keyData == key)))) ||
+            (!editing && (key == aimReleaseDown || (aiming && (key == Keys.Escape || key == releaseKey)) ||
+                          (mapActive && !typing && keyData == aimKey && quick.ContainsKey(Aim)))))
         {
             OnKeyDown(new KeyEventArgs(keyData));
             return true;
@@ -1600,6 +1885,14 @@ sealed class Viewer : Form
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (!editing && e.KeyCode != Keys.None &&
+            (e.KeyCode == aimReleaseDown || (aiming && (e.KeyCode == releaseKey || e.KeyCode == Keys.Escape))))
+        {
+            aimReleaseDown = e.KeyCode;
+            Release();
+            e.SuppressKeyPress = true;
+            return;
+        }
         if (e.KeyCode == Keys.F11 || (fullscreen && !editing && e.KeyCode == Keys.Escape))
         {
             ToggleFullscreen();
@@ -1628,7 +1921,17 @@ sealed class Viewer : Form
         }
         if (editing)
         {
-            if (e.KeyCode == Keys.Escape)
+            if (choosingShortcut != CameraShortcut.None)
+            {
+                AssignShortcut(e.KeyCode);
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Delete)
+            {
+                RemoveControl(selected);
+                e.SuppressKeyPress = true;
+            }
+            else if (e.KeyCode == Keys.Escape)
             {
                 if (target.HasValue || tool != Keys.None)
                     SelectTool(Keys.None);
@@ -1691,14 +1994,14 @@ sealed class Viewer : Form
         {
             if (aiming && e.KeyCode == Keys.Menu)
                 LockAimCursor(false);
-            else if (quick.ContainsKey(Aim) && e.KeyCode == Keys.C)
+            else if (quick.ContainsKey(Aim) && e.KeyCode == aimKey)
             {
                 if (!aimToggleDown)
                     SetAim(!aiming);
                 aimToggleDown = true;
             }
             else if (!e.Alt && !e.Control && quick.ContainsKey(Joystick) &&
-                     (e.KeyCode == Keys.W || e.KeyCode == Keys.A || e.KeyCode == Keys.S || e.KeyCode == Keys.D))
+                     DirectionKey(e.KeyCode))
             {
                 if (movement.Add(e.KeyCode))
                     UpdateJoystick();
@@ -1710,8 +2013,10 @@ sealed class Viewer : Form
     }
     protected override void OnKeyUp(KeyEventArgs e)
     {
-        if (e.KeyCode == Keys.C)
+        if (e.KeyCode == aimKey)
             aimToggleDown = false;
+        if (e.KeyCode == aimReleaseDown)
+            aimReleaseDown = Keys.None;
         if (e.KeyCode == Keys.Menu && aiming && frame != null)
             LockAimCursor(true);
         if (movement.Remove(e.KeyCode))

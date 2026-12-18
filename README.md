@@ -1,6 +1,6 @@
 # Alex Mobile · DevAlexzin
 
-Versión 1.5.9 para Windows. En iPhone con iOS 27 o posterior, abre **iPhone → Preparar esta PC** y pulsa **Iniciar transmisión**. El visor USB incluye vídeo HEVC, audio AAC-ELD, un editor de controles sobre el juego (**F5**) y pantalla completa sin bordes (**F11**). En Android puedes usar scrcpy con el editor visual y los ajustes de cámara.
+Versión 1.5.10 para Windows. En iPhone con iOS 27 o posterior, abre **iPhone → Preparar esta PC** y pulsa **Iniciar transmisión**. El visor USB incluye vídeo HEVC, audio AAC-ELD, un editor de controles sobre el juego (**F5**) y pantalla completa sin bordes (**F11**). En Android puedes usar scrcpy con el editor visual y los ajustes de cámara.
 
 **[Descargar instalador de Windows](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile-Setup.exe)** · [Ejecutable portátil](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile.exe) · [Guía y pruebas](AlexMobile/README.md) · [SHA-256](AlexMobile/SHA256SUMS.txt)
 

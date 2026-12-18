@@ -29,16 +29,18 @@ class Tests
             viewer.Show();
             Application.DoEvents();
             var commands = viewer.Controls.OfType<FlowLayoutPanel>().Single(c => c.Dock == DockStyle.Top);
-            var editor = viewer.Controls.OfType<FlowLayoutPanel>().Single(c => c.Dock == DockStyle.Right);
+            var editorHost = viewer.Controls.OfType<Panel>().Single(c => c.Dock == DockStyle.Right);
+            var editor = editorHost.Controls.OfType<FlowLayoutPanel>().Single(c => c.Dock == DockStyle.Fill);
+            var properties = (FlowLayoutPanel)viewer.Controls["ControlProperties"];
             var rotate = commands.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Girar"));
             Check(rotate.Visible && viewer.VideoRect().Height > viewer.VideoRect().Width, "giro visible en el visor");
 
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
             Rectangle portrait = viewer.VideoRect();
-            Check(editor.Visible && portrait.Right <= editor.Left && portrait.Top >= commands.Bottom,
+            Check(editor.Visible && portrait.Right <= editorHost.Left && portrait.Top >= commands.Bottom,
                   "panel lateral fuera del vídeo");
             var surface = viewer.Controls.Cast<Control>().Single(c => c.Dock == DockStyle.Fill);
-            Check(!surface.Bounds.IntersectsWith(editor.Bounds) && !surface.Bounds.IntersectsWith(commands.Bounds),
+            Check(!surface.Bounds.IntersectsWith(editorHost.Bounds) && !surface.Bounds.IntersectsWith(commands.Bounds),
                   "superficie de vídeo separada de los botones");
             Point touch = new Point(portrait.Left + portrait.Width / 3, portrait.Top + portrait.Height / 4);
             ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, touch.X, touch.Y, 0));
@@ -53,20 +55,42 @@ class Tests
             Point moved = new Point(marker.X - 38, marker.Y + 22);
             ViewerEvent(viewer, "OnMouseMove", new MouseEventArgs(MouseButtons.Left, 0, moved.X, moved.Y, 0));
             ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, moved.X, moved.Y, 0));
-            editor.Controls.OfType<Button>().Single(b => b.Text == "Cambiar tecla").PerformClick();
+            properties.Controls.OfType<Button>().Single(b => b.Text == "Cambiar tecla").PerformClick();
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.E));
             Point aim = viewer.PointToScreen(new Point(landscape.Left + landscape.Width / 4,
                                                        landscape.Top + landscape.Height / 4));
             var dragData = new DataObject("AlexMobile.USB.Control", ((int)Keys.F2).ToString());
             ViewerEvent(viewer, "OnDragDrop", new DragEventArgs(dragData, 0, aim.X, aim.Y, DragDropEffects.Copy,
                                                                 DragDropEffects.Copy));
-            Check(editor.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<NumericUpDown>())
-                        .Count(input => input.Visible) == 2, "arrastrar cámara abre sus opciones");
+            Check(properties.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<NumericUpDown>())
+                        .Count(input => input.Visible && input.AccessibleName.StartsWith("Sensibilidad")) == 2,
+                  "arrastrar cámara abre sus opciones");
+            var slider = properties.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<TrackBar>()).Single();
+            slider.Value = 150;
+            var releaseButton = properties.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Liberar cursor"));
+            releaseButton.PerformClick();
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.E));
+            Check(releaseButton.Text.StartsWith("Pulsa"), "liberar cursor rechaza una tecla ya asignada");
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.Tab));
+            Check(releaseButton.Text.EndsWith("Tab"), "elegir tecla para liberar el ratón");
+            properties.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Iniciar / detener")).PerformClick();
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.G));
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
             string path = Path.Combine(Engine.Root, "teclas-usb-vertical.txt");
             Point stored = Viewer.Hid(moved, landscape, 1);
             Check(!editor.Visible && File.ReadAllLines(path).Contains((int)Keys.E + "," + stored.X + "," + stored.Y),
                   "arrastrar, reasignar y guardar tras girar");
+            string sizeEntry = "size," + (int)Keys.F2 + ",150";
+            string releaseEntry = "release," + (int)Keys.Tab + ",0";
+            Check(File.ReadAllLines(path).Contains(sizeEntry) && File.ReadAllLines(path).Contains(releaseEntry) &&
+                  File.ReadAllLines(path).Contains("aimKey," + (int)Keys.G + ",0"),
+                  "persistir tamaño y tecla de liberación");
+            var cursorLocked = typeof(Viewer).GetField("cursorLocked", BindingFlags.Instance | BindingFlags.NonPublic);
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.G));
+            Check((bool)cursorLocked.GetValue(viewer), "capturar el ratón con la tecla configurada");
+            Check((bool)processKey.Invoke(viewer, new object[] { new Message(), Keys.Tab }) &&
+                  !(bool)cursorLocked.GetValue(viewer), "liberar el ratón con la tecla configurada");
+            ViewerEvent(viewer, "OnKeyUp", new KeyEventArgs(Keys.Tab));
             var overlay = commands.Controls.OfType<Button>().Single(b => b.Text == "Ocultar teclas · F1");
             overlay.PerformClick();
             Check(overlay.Text == "Mostrar teclas · F1", "mostrar y ocultar teclas desde la barra");
@@ -81,6 +105,26 @@ class Tests
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.Escape));
             Check(!editor.Visible && File.ReadAllLines(path).Contains((int)Keys.E + "," + stored.X + "," + stored.Y),
                   "cancelar conserva el mapa guardado");
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            saved = Viewer.Marker(stored, viewer.VideoRect(), 2);
+            ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, saved.X, saved.Y, 0));
+            ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, saved.X, saved.Y, 0));
+            Check((bool)processKey.Invoke(viewer, new object[] { new Message(), Keys.Delete }),
+                  "Supr borra el control seleccionado");
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            Check(!File.ReadAllLines(path).Any(line => line.StartsWith((int)Keys.E + ",")),
+                  "guardar elimina la asignación del mapa");
+            var camera = File.ReadAllLines(path).Single(line => line.StartsWith((int)Keys.F2 + ",")).Split(',');
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            Point center = Viewer.Marker(new Point(int.Parse(camera[1]), int.Parse(camera[2])), viewer.VideoRect(), 2);
+            ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, center.X, center.Y, 0));
+            ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, center.X, center.Y, 0));
+            Check(properties.Visible && slider.Value == 150, "reabrir conserva el tamaño del control");
+            properties.Controls.OfType<Button>().Single(b => b.Text == "Eliminar · Supr").PerformClick();
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            Check(!File.ReadAllLines(path).Contains(sizeEntry) &&
+                  !File.ReadAllLines(path).Any(line => line.StartsWith((int)Keys.F2 + ",")),
+                  "Eliminar limpia el control y su tamaño");
             viewer.Close();
         }
         string previousMap = Path.Combine(Engine.Root, "teclas-usb-horizontal-1.txt");
