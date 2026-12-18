@@ -49,25 +49,51 @@ class Tests
             {
                 Console.WriteLine("OK rechazo de paquete alterado");
             }
-            if (args.Length == 2)
+            if (args.Length >= 2)
                 foreach (bool x86 in new[] { true, false })
                 {
                     Engine.Extract(args[x86 ? 0 : 1], tmp, x86);
                     Check(Engine.Ready(Path.Combine(tmp, Engine.Folder(x86))), Engine.Folder(x86));
                 }
+            var fast = Profile.Fast().Arguments("abc");
+            Check(fast.Contains("--max-fps=120") && fast.Contains("--video-buffer=0") && fast.Contains("--print-fps") &&
+                      fast.Contains("--no-audio"),
+                  "perfil 120");
+            Check(Dashboard.ReadFps("INFO: 87 fps (+3 frames skipped)") == "87" &&
+                      Dashboard.ReadFps("max-fps=120") == null,
+                  "FPS medidos");
+            if (args.Length == 3)
+            {
+                Engine.ExtractApple(args[2], tmp);
+                Check(Engine.AppleReady(Path.Combine(tmp, Engine.AppleFolder)), "iMirror x64");
+            }
             Application.EnableVisualStyles();
             using (var form = new Dashboard(true))
             {
                 form.Show();
                 Application.DoEvents();
-                foreach (var title in new[] { "Conexión", "Vídeo y audio", "Controles", "Mapeador", "Perfiles",
-                                              "Ajustes", "Registros", "Inicio" })
+                foreach (var title in new[] { "iPhone", "Conexión", "Vídeo y audio", "Controles", "Mapeador",
+                                              "Perfiles", "Ajustes", "Registros", "Inicio" })
                 {
                     var nav = form.Controls[0].Controls.OfType<Button>().Single(b => b.Text.Trim() == title);
                     nav.PerformClick();
                     Application.DoEvents();
                     Check(nav.IsDisposed, title);
                 }
+                for (int i = 0; i < 2; i++)
+                {
+                    var page = form.Controls[1];
+                    page.Controls.OfType<Panel>()
+                        .SelectMany(c => c.Controls.OfType<Button>())
+                        .Single(b => b.Text == "Activar 120 FPS")
+                        .PerformClick();
+                    Application.DoEvents();
+                }
+                var profile = form.Controls[1]
+                                  .Controls.OfType<Panel>()
+                                  .SelectMany(c => c.Controls.OfType<ComboBox>())
+                                  .Single(c => c.SelectedItem is Profile);
+                Check(((Profile)profile.SelectedItem).Fps == 120 && profile.Items.Count == 4, "activación repetida");
                 form.Close();
             }
         }

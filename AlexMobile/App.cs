@@ -17,7 +17,7 @@ public partial class Dashboard : Form
 {
     const string Repo = "https://github.com/DevAlexzin/movilador";
     const string ArtUrl = "https://cdn.imagetourls.com/uploads/tyImg/QaMsXKgT.jpg";
-    const string VersionNumber = "1.0.0";
+    const string VersionNumber = "1.1.0";
     static readonly Color Red = Color.FromArgb(211, 29, 57);
     Color bg, card, ink, dim, field;
     readonly string settings = Path.Combine(Engine.Root, "perfiles.xml"),
@@ -255,11 +255,11 @@ public partial class Dashboard : Form
         Txt(bar, "M O B I L E", 75, 47, 120, 24, 12, true, true);
         Txt(bar, "MI ESPACIO", 22, 100, 170, 20, 11, true, true);
         int i = 0;
-        foreach (string title in new[] { "Inicio", "Conexión", "Vídeo y audio", "Controles", "Mapeador", "Perfiles",
-                                         "Ajustes", "Registros" })
+        foreach (string title in new[] { "Inicio", "iPhone", "Conexión", "Vídeo y audio", "Controles", "Mapeador",
+                                         "Perfiles", "Ajustes", "Registros" })
         {
             var t = title;
-            var b = Btn(bar, "    " + t, 12, 132 + i++ * 49, 180,
+            var b = Btn(bar, "    " + t, 12, 132 + i++ * 47, 180,
                         () =>
                         {
                             if (!busy)
@@ -281,6 +281,9 @@ public partial class Dashboard : Form
         state.TextAlign = ContentAlignment.MiddleRight;
         switch (tab)
         {
+        case "iPhone":
+            ApplePage();
+            break;
         case "Inicio":
             Home();
             break;
@@ -360,6 +363,16 @@ public partial class Dashboard : Form
                             Start();
                     },
                     true, 42);
+        Btn(hero, "iPhone", 245, 140, 132,
+            () =>
+            {
+                if (!busy)
+                {
+                    tab = "iPhone";
+                    Build();
+                }
+            },
+            false, 42);
         var a = Box(page, 0, 297, 378, 178);
         Txt(a, "Dispositivo", 18, 12, 225, 31, 18, true);
         Btn(a, "Buscar", 268, 12, 92, async () => await Scan(), false, 30);
@@ -385,9 +398,31 @@ public partial class Dashboard : Form
         Txt(c, "Primeros pasos", 20, 12, 510, 32, 18, true);
         Txt(c,
             "1    Activa la depuración USB en las opciones de desarrollador.\n2    Conecta el móvil con un cable de " +
-            "datos y acepta la autorización.\n3    Selecciona tu dispositivo y pulsa Iniciar pantalla.",
+                "datos y acepta la autorización.\n3    Selecciona tu dispositivo y pulsa Iniciar pantalla.",
             20, 49, 585, 81, 14, false, true);
-        Btn(c, "Ver registros", 598, 54, 154,
+        Btn(c, "Activar 120 FPS", 598, 23, 154,
+            () =>
+            {
+                if (mirror != null || busy)
+                {
+                    MessageBox.Show("Detén la sesión actual antes de cambiar el perfil.");
+                    return;
+                }
+                var fast = Profile.Fast();
+                var match =
+                    prefs.Profiles.FindIndex(p => (p.Name == fast.Name || p.Name.StartsWith(fast.Name + " (")) &&
+                                                  p.Arguments("test") == fast.Arguments("test"));
+                if (match < 0)
+                {
+                    fast.Name = UniqueName(fast.Name);
+                    prefs.Profiles.Add(fast);
+                    match = prefs.Profiles.Count - 1;
+                }
+                prefs.Index = match;
+                Save();
+                Build();
+            });
+        Btn(c, "Ver registros", 598, 78, 154,
             () =>
             {
                 tab = "Registros";
@@ -409,7 +444,7 @@ public partial class Dashboard : Form
         Txt(b, "Depuración inalámbrica  ·  Android 11+", 20, 12, 730, 38, 19, true);
         Txt(b,
             "Usa una red de confianza. Activa la depuración inalámbrica y pulsa Vincular con código.\nIntroduce la " +
-            "IP y el puerto de vinculación que indica el móvil. El código solo se envía a ADB.",
+                "IP y el puerto de vinculación que indica el móvil. El código solo se envía a ADB.",
             20, 49, 736, 55, 14, false, true);
         var pair = Edit(b, "", 20, 118, 246);
         var pin = Edit(b, "", 280, 118, 142);
@@ -456,8 +491,8 @@ public partial class Dashboard : Form
         Txt(a, "Perfil: " + P.Name + "   ·   Los cambios se aplican al iniciar la siguiente sesión.", 20, 60, 720, 32,
             14, false, true);
         Option(a, 20, 120, "Fotogramas por segundo", new int[] { 30, 45, 60, 90, 120 }, P.Fps, v => P.Fps = v);
-        Option(a, 395, 120, "Lado máximo en píxeles", new int[] { 720, 960, 1080, 1280, 1600, 1920, 2560 }, P.Size,
-               v => P.Size = v);
+        Option(a, 395, 120, "Lado máximo en píxeles", new int[] { 720, 960, 1080, 1280, 1600, 1920, 2560, 3840 },
+               P.Size, v => P.Size = v);
         Option(a, 20, 225, "Tasa de vídeo en Mbps", new int[] { 2, 4, 6, 8, 12, 16, 24, 32 }, P.Rate, v => P.Rate = v);
         Txt(a, "Códec de vídeo", 395, 225, 305, 28, 15, true);
         Choice(a, 395, 265, 340, new object[] { "h264", "h265", "av1" }, P.Codec,
@@ -470,7 +505,8 @@ public partial class Dashboard : Form
         Toggle(a, "Abrir en pantalla completa", 20, 375, 610, P.Full, v => P.Full = v);
         Toggle(a, "Mantener el móvil activo mientras carga", 20, 417, 610, P.Awake, v => P.Awake = v);
         Toggle(a, "Apagar la pantalla física durante la sesión", 20, 459, 650, P.ScreenOff, v => P.ScreenOff = v);
-        Txt(a, "Si la imagen se corta, prueba H.264, 720 px y 4 Mbps.", 20, 502, 721, 32, 14, false, true);
+        Txt(a, "Android · El límite de FPS depende del juego, del móvil y del monitor.", 20, 502, 721, 32, 14, false,
+            true);
     }
     void Option(Panel box, int x, int y, string label, int[] options, int current, Action<int> change)
     {
@@ -491,7 +527,7 @@ public partial class Dashboard : Form
         Toggle(a, "Ratón físico virtual (UHID)", 22, 158, 700, P.Mouse, v => P.Mouse = v);
         Txt(a,
             "UHID requiere compatibilidad del móvil. Para liberar el ratón pulsa Alt izquierdo.\nSi activas el " +
-            "mapeador, sus teclas sustituyen al teclado virtual.",
+                "mapeador, sus teclas sustituyen al teclado virtual.",
             22, 205, 718, 65, 14, false, true);
         Txt(a, "Sensibilidad de los deslizamientos", 22, 302, 700, 35, 18, true);
         var label = Txt(a, P.Gain + " %", 630, 354, 103, 40, 17, true);
@@ -595,7 +631,7 @@ public partial class Dashboard : Form
         Txt(a, "Alex Mobile   /   " + VersionNumber, 20, 285, 710, 36, 19, true);
         Txt(a,
             "Desarrollado por DevAlexzin para Windows y Android.\nUtiliza scrcpy y ADB de la distribución oficial de " +
-            "Genymobile.",
+                "Genymobile.",
             20, 329, 712, 64, 15, false, true);
         Btn(a, "Buscar actualizaciones", 20, 426, 240, () => Run(CheckUpdates), true);
         Btn(a, "Código fuente", 278, 426, 176, () => Open(Repo));
@@ -655,7 +691,16 @@ public partial class Dashboard : Form
     }
     void RefreshState()
     {
-        state.Text = status;
+        state.Text = tab == "iPhone"                     ? AppleStatus()
+                     : mirror != null && liveFps != null ? "Android   ·   " + liveFps + " FPS renderizados"
+                                                         : status;
+        if (appleButton != null && !appleButton.IsDisposed)
+        {
+            appleButton.Enabled = Environment.Is64BitOperatingSystem && !busy && appleProcess == null;
+            appleButton.Text = appleProcess != null          ? "iMirror abierto"
+                               : Engine.AppleReady(appleDir) ? "Iniciar iMirror"
+                                                             : "Instalar iMirror";
+        }
         if (start != null && !start.IsDisposed)
         {
             start.Enabled = !busy;
@@ -706,7 +751,7 @@ public partial class Dashboard : Form
             return;
         }
         if (MessageBox.Show("¿Descargar scrcpy 5.1 y ADB desde Genymobile en GitHub? Se comprobará su integridad " +
-                            "antes de instalar.",
+                                "antes de instalar.",
                             "Alex Mobile", MessageBoxButtons.YesNo) != DialogResult.Yes)
             return;
         status = "Descargando el motor…";
@@ -795,13 +840,24 @@ public partial class Dashboard : Form
             MessageBox.Show("Captura la pantalla y asigna una tecla en Mapeador.");
             return;
         }
+        liveFps = null;
         sessionId = selected;
         var p = new Process { StartInfo = Engine.StartInfo(Dir, "scrcpy.exe", P.Arguments(sessionId)),
                               EnableRaisingEvents = true };
         DataReceivedEventHandler read = (s, e) =>
         {
             if (!closed && e.Data != null)
-                Post(() => Log(e.Data));
+                Post(() =>
+                     {
+                         var fps = ReadFps(e.Data);
+                         if (fps == null)
+                             Log(e.Data);
+                         else if (mirror == p)
+                         {
+                             liveFps = fps;
+                             RefreshState();
+                         }
+                     });
         };
         p.OutputDataReceived += read;
         p.ErrorDataReceived += read;

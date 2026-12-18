@@ -1,10 +1,10 @@
 # Alex Mobile · DevAlexzin
 
-Controla tu Android por USB o Wi-Fi en Windows 10 y 11. Incluye perfiles, ajustes de vídeo y audio y asignación de teclas a gestos.
+Versión 1.1.0 para Windows. Controla Android con scrcpy o duplica un iPhone con el motor externo iMirror en Windows x64. Incluye un perfil Android de hasta 120 FPS y contador de rendimiento.
 
 **[Descargar instalador de Windows](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile-Setup.exe)** · [Ejecutable portátil](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile.exe) · [Guía y pruebas](AlexMobile/README.md) · [SHA-256](AlexMobile/SHA256SUMS.txt)
 
-Primera versión de prueba sin firma digital. Al abrirla pulsa **Instalar scrcpy + ADB**. Se necesita Internet para descargar el motor oficial.
+Versión de prueba sin firma digital. Elige **Instalar scrcpy + ADB** para Android o **iPhone → Instalar iMirror**. Se necesita Internet para descargar el motor elegido. La frecuencia real y la latencia dependen del equipo.
 
 ![Inicio de Alex Mobile en el entorno de pruebas](AlexMobile/preview.png)
 

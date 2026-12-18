@@ -52,13 +52,17 @@ public class Profile
         copy.Keys = new List<Binding>(Keys);
         return copy;
     }
+    public static Profile Fast()
+    {
+        return new Profile { Name = "USB · 120 FPS", Fps = 120, Size = 1280, Rate = 12, Sound = false, Full = true };
+    }
     public string Arguments(string id)
     {
         if (!Engine.Serial(id) || !new[] { "h264", "h265", "av1" }.Contains(Codec))
             throw new ArgumentException("Dispositivo o códec no válido.");
-        return "--serial=" + id + " --window-title=Alex-Mobile --max-fps=" + Fps + " --max-size=" + Size +
-               " --video-bit-rate=" + Rate + "M --video-codec=" + Codec + (Sound ? "" : " --no-audio") +
-               (Full ? " --fullscreen" : "") + (Awake ? " --stay-awake" : "") +
+        return "--serial=" + id + " --window-title=Alex-Mobile --print-fps --video-buffer=0 --max-fps=" + Fps +
+               " --max-size=" + Size + " --video-bit-rate=" + Rate + "M --video-codec=" + Codec +
+               (Sound ? "" : " --no-audio") + (Full ? " --fullscreen" : "") + (Awake ? " --stay-awake" : "") +
                (ScreenOff ? " --turn-screen-off" : "") +
                (Map        ? " --keyboard=disabled"
                 : Keyboard ? " --keyboard=uhid"
@@ -169,15 +173,33 @@ public static class Engine
     {
         string expected = x86 ? "cc2a110e7caa93f32aa2c9a0cc2d5e8158fabfb07e30e38a276f04839986b641"
                               : "c605b06a5875f54dcceecc499dcee0eca0e3102ecfacf738660c12dbcbdc78d4";
+        ExtractPackage(zip, root, expected, Folder(x86), Folder(x86), Ready);
+    }
+    public const string AppleUrl = "https://github.com/phh235/iphone-mirror-windows/releases/download/" +
+                                   "v0.1.0-preview.1/iMirror-v0.1.0-windows-x64.zip";
+    public const string AppleFolder = "iMirror-0.1.0-preview.1";
+    public static bool AppleReady(string path)
+    {
+        return new[] { "iMirror.exe", "iPhoneMirror.UsbConfigurationSwitch.exe", "AirPlay/UxPlay.exe" }.All(
+            f => File.Exists(Path.Combine(path, f)));
+    }
+    public static void ExtractApple(string zip, string root)
+    {
+        ExtractPackage(zip, root, "258e66df2c3202652b3e633bc46ded7fbb6a5556ea8b51bbe190e8f029a91533", "iMirror",
+                       AppleFolder, AppleReady);
+    }
+    static void ExtractPackage(string zip, string root, string expected, string source, string target,
+                               Func<string, bool> ready)
+    {
         if (Hash(zip) != expected)
-            throw new InvalidDataException("La verificación SHA-256 de scrcpy falló.");
+            throw new InvalidDataException("La verificación SHA-256 del motor falló.");
         var tmp = Path.Combine(root, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tmp);
         try
         {
             ZipFile.ExtractToDirectory(zip, tmp);
-            string src = Path.Combine(tmp, Folder(x86)), dst = Path.Combine(root, Folder(x86));
-            if (!Ready(src))
+            string src = Path.Combine(tmp, source), dst = Path.Combine(root, target);
+            if (!ready(src))
                 throw new InvalidDataException("El paquete está incompleto.");
             if (Directory.Exists(dst))
                 Directory.Move(dst, dst + ".old-" + Guid.NewGuid().ToString("N"));
@@ -188,7 +210,7 @@ public static class Engine
             Directory.Delete(tmp, true);
         }
     }
-    public static async Task Install(bool x86, Action<int> report)
+    public static async Task Install(bool x86, Action<int> report, bool apple = false)
     {
         string zip = Path.Combine(Root, Guid.NewGuid().ToString("N") + ".zip");
         try
@@ -197,10 +219,18 @@ public static class Engine
             {
                 client.DownloadProgressChanged += (s, e) => report(e.ProgressPercentage);
                 await client.DownloadFileTaskAsync(
-                    new Uri("https://github.com/Genymobile/scrcpy/releases/download/v5.1/" + Folder(x86) + ".zip"),
+                    new Uri(apple ? AppleUrl
+                                  : "https://github.com/Genymobile/scrcpy/releases/download/v5.1/" + Folder(x86) +
+                                        ".zip"),
                     zip);
             }
-            await Task.Run(() => Extract(zip, Root, x86));
+            await Task.Run(() =>
+                           {
+                               if (apple)
+                                   ExtractApple(zip, Root);
+                               else
+                                   Extract(zip, Root, x86);
+                           });
         }
         finally
         {
