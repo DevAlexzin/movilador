@@ -41,7 +41,7 @@ sealed class Viewer : Form, IMessageFilter
 
         public VideoSurface()
         {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+            SetStyle(ControlStyles.Opaque | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable |
                      ControlStyles.StandardDoubleClick, true);
             TabStop = false;
@@ -68,7 +68,7 @@ sealed class Viewer : Form, IMessageFilter
     Process worker;
     Bitmap frame, readyFrame, spareFrame;
     volatile bool closing, muted;
-    volatile int quality = 1;
+    volatile int quality;
     volatile bool useGpu;
     volatile string videoBackend = "HEVC";
     bool typing, repaintQueued, fullscreen;
@@ -87,7 +87,7 @@ sealed class Viewer : Form, IMessageFilter
                      "conexión puede tardar y requiere Internet.";
     volatile string sound = "Esperando audio";
     readonly Timer titleTimer = new Timer { Interval = 1000 };
-    int images;
+    int images, decoded;
 
     volatile string stage = "START", failure;
     int attempts;
@@ -224,13 +224,15 @@ sealed class Viewer : Form, IMessageFilter
             int count = images;
             images = 0;
             long now = streamClock.ElapsedMilliseconds;
-            count = (int)Math.Round(count * 1000.0 / Math.Max(1, now - previousSample));
+            double perSecond = 1000.0 / Math.Max(1, now - previousSample);
+            int sourceRate = (int)Math.Round(System.Threading.Interlocked.Exchange(ref decoded, 0) * perSecond);
+            count = (int)Math.Round(count * perSecond);
             previousSample = now;
             long last = System.Threading.Interlocked.Read(ref lastFrame);
             bool waiting = VideoDelayed(now, last);
             if (waiting && message == null)
                 RequestFrame();
-            Text = "Alex Mobile   ·   USB   ·   " + count + " FPS   ·   " + (muted ? "Silencio" : sound) +
+            Text = "Alex Mobile   ·   USB   ·   " + count + " FPS   ·   Decodificados " + sourceRate + "   ·   " + (muted ? "Silencio" : sound) +
                    "   ·   " + videoBackend + " " + QualityLabels[quality] +
                    "   ·   F4 " + (mapActive ? "Pausar mapa" : "Activar mapa") +
                    (aiming ? "   ·   Liberar cursor: " + ShortcutLabel(aimKey) :
@@ -713,6 +715,7 @@ sealed class Viewer : Form, IMessageFilter
                 operation = "BITMAP";
                 if (w <= 0 || h <= 0 || w > 8192 || h > 8192)
                     throw new InvalidDataException();
+                System.Threading.Interlocked.Increment(ref decoded);
                 bool gpu = media_video_gpu(video) != 0;
                 videoBackend = gpu ? "GPU D3D11" : "CPU";
                 int qualityMode = quality;
@@ -836,6 +839,7 @@ sealed class Viewer : Form, IMessageFilter
             LoadRotation();
         if (message != null || frame == null)
         {
+            e.Graphics.Clear(videoSurface.BackColor);
             TextRenderer.DrawText(e.Graphics, message ?? "", Font, videoSurface.ClientRectangle, Color.White,
                                   TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
                                       TextFormatFlags.WordBreak);
@@ -843,13 +847,23 @@ sealed class Viewer : Form, IMessageFilter
         }
         var r = VideoRect();
         r.Offset(-videoSurface.Left, -videoSurface.Top);
+        // Video covers the entire destination. Clear only the letterbox bars.
+        using (var background = new SolidBrush(videoSurface.BackColor))
+        {
+            var bounds = videoSurface.ClientRectangle;
+            if (r.Top > 0) e.Graphics.FillRectangle(background, 0, 0, bounds.Width, r.Top);
+            if (r.Bottom < bounds.Height) e.Graphics.FillRectangle(background, 0, r.Bottom, bounds.Width, bounds.Height - r.Bottom);
+            if (r.Left > 0) e.Graphics.FillRectangle(background, 0, r.Top, r.Left, r.Height);
+            if (r.Right < bounds.Width) e.Graphics.FillRectangle(background, r.Right, r.Top, bounds.Width - r.Right, r.Height);
+        }
         if (newFrame)
             images++;
         if (!Blit(e.Graphics, r))
         {
             e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
             e.Graphics.InterpolationMode = quality == 0
-                ? System.Drawing.Drawing2D.InterpolationMode.Low : System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+                ? System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor : System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+            e.Graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
             if (rotation == 0)
                 e.Graphics.DrawImage(frame, r);
             else
@@ -893,7 +907,12 @@ sealed class Viewer : Form, IMessageFilter
             if (worker == null || inputClosed)
                 return;
             if (move)
+            {
+                bool pending = latestMove != null;
                 latestMove = command;
+                if (pending)
+                    return;
+            }
             else
             {
                 if (latestMove != null)
@@ -906,9 +925,15 @@ sealed class Viewer : Form, IMessageFilter
         }
     }
 
-    // USB input and keyframe requests share a pipe. A slow reader must not hold up WinForms.
+    [DllImport("winmm.dll")]
+    static extern uint timeBeginPeriod(uint period);
+    [DllImport("winmm.dll")]
+    static extern uint timeEndPeriod(uint period);
+
     void WriteCommands()
     {
+        bool precise = IsWindows && timeBeginPeriod(1) == 0;
+        long nextMove = 0;
         try
         {
             while (true)
@@ -918,6 +943,17 @@ sealed class Viewer : Form, IMessageFilter
                 {
                     while (commands.Count == 0 && latestMove == null)
                         System.Threading.Monitor.Wait(inputLock);
+                    // A high polling rate mouse can otherwise issue thousands of HID
+                    // reports per second. Button transitions bypass this wait.
+                    if (commands.Count == 0)
+                    {
+                        int remaining = (int)Math.Max(0L, nextMove - streamClock.ElapsedMilliseconds);
+                        if (remaining > 0)
+                        {
+                            System.Threading.Monitor.Wait(inputLock, remaining);
+                            continue;
+                        }
+                    }
                     if (commands.Count > 0)
                     {
                         command = commands.First.Value;
@@ -925,6 +961,7 @@ sealed class Viewer : Form, IMessageFilter
                     }
                     else
                     {
+                        nextMove = streamClock.ElapsedMilliseconds + 8;
                         command = latestMove;
                         latestMove = null;
                     }
@@ -944,6 +981,7 @@ sealed class Viewer : Form, IMessageFilter
         {
             lock (inputLock)
             {
+                if (precise) timeEndPeriod(1);
                 inputClosed = true;
                 commands.Clear();
                 latestMove = null;
@@ -1177,6 +1215,15 @@ sealed class Viewer : Form, IMessageFilter
     readonly Label editorHint = new Label(), selection = new Label();
     readonly Button mapButton = new Button(), cancelButton = new Button(), rebindButton = new Button(), removeButton = new Button();
     readonly FlowLayoutPanel cameraSettings = new FlowLayoutPanel();
+    readonly CheckBox invertX = CameraOption("Invertir horizontal");
+    readonly CheckBox invertY = CameraOption("Invertir vertical");
+    readonly CheckBox dragFire = CameraOption("Girar desde disparo");
+
+    static CheckBox CameraOption(string label)
+    {
+        return new CheckBox { Text = label, Checked = true, Width = 188, Height = 23,
+                              ForeColor = EditorInk, Margin = new Padding(3, 1, 0, 1) };
+    }
     readonly FlowLayoutPanel sizeSettings = new FlowLayoutPanel();
     readonly NumericUpDown markerSize = new NumericUpDown();
     readonly TrackBar markerSizeSlider = new TrackBar();
@@ -1244,12 +1291,13 @@ sealed class Viewer : Form, IMessageFilter
         AddViewerButton(commandsBar, new Button(), "Pantalla completa · F11", ToggleFullscreen, 184);
         AddViewerButton(commandsBar, keysButton, "Ocultar teclas · F1", ToggleMarkers, 143);
 
-        cameraSettings.Size = new Size(196, 202);
+        cameraSettings.Size = new Size(196, 282);
         cameraSettings.Margin = Padding.Empty;
         cameraSettings.Controls.Add(new Label { Text = "Sensibilidad del ratón", ForeColor = EditorWine,
                                                 Width = 188, Height = 23 });
         AddSensitivity("Horizontal", horizontal, 0.43m);
         AddSensitivity("Vertical", vertical, 0.15m);
+        cameraSettings.Controls.AddRange(new Control[] { invertX, invertY, dragFire });
         AddViewerButton(cameraSettings, new Button(), "Perfil 0,43 / 0,15", () =>
         {
             horizontal.Value = 0.43m;
@@ -1649,8 +1697,14 @@ sealed class Viewer : Form, IMessageFilter
 
     void StartMapped(Keys key)
     {
-        if (message == null && frame != null && !Down(key))
-            SetContact(key, quick[key]);
+        if (message != null || frame == null || Down(key))
+            return;
+        if (key == Keys.LButton && cursorLocked && dragFire.Checked)
+        {
+            Lift(Aim);
+            aimPosition = Marker(quick[key], VideoRect(), rotation);
+        }
+        SetContact(key, quick[key]);
     }
 
     void UpdateJoystick()
@@ -1766,8 +1820,11 @@ sealed class Viewer : Form, IMessageFilter
         if (!cursorLocked || !aiming || frame == null || message != null)
             return;
         Rectangle area = VideoRect();
+        bool firing = dragFire.Checked && Down(Keys.LButton);
         Rectangle zone = AimArea(area);
-        if (!Down(Aim))
+        if (firing && !zone.Contains(Marker(quick[Keys.LButton], area, rotation)))
+            zone = area;
+        if (!firing && !Down(Aim))
         {
             Point origin = AimOrigin(area, zone);
             aimPosition = origin;
@@ -1776,9 +1833,19 @@ sealed class Viewer : Form, IMessageFilter
         }
         // Linear distance independent of frame size, event batching and polling rate.
         float scale = Math.Max(area.Width, area.Height) / 1200f;
+        if (invertX.Checked) dx = -dx;
+        if (invertY.Checked) dy = -dy;
         var next = new PointF(aimPosition.X + dx * scale * (float)horizontal.Value,
                               aimPosition.Y + dy * scale * (float)vertical.Value);
         PointF clipped = ClampAim(next, zone);
+        if (firing)
+        {
+            // Games that lock camera control to the firing finger need the drag
+            // on that same ID. Never synthesize a second shot at the edge.
+            aimPosition = clipped;
+            SetContact(Keys.LButton, Hid(clipped, area, rotation));
+            return;
+        }
         MoveContact(clipped, area);
         if (clipped != next)
         {
@@ -1787,8 +1854,10 @@ sealed class Viewer : Form, IMessageFilter
             Lift(Aim);
             var origin = AimOrigin(area, zone);
             SetContact(Aim, Hid(origin, area, rotation));
-            MoveContact(ClampAim(new PointF(origin.X + (next.X - clipped.X),
-                                            origin.Y + (next.Y - clipped.Y)), zone), area);
+            // Keep headroom for the next packet after a large flick.
+            float spillX = (next.X - clipped.X) % Math.Max(1, zone.Width / 8);
+            float spillY = (next.Y - clipped.Y) % Math.Max(1, zone.Height / 8);
+            MoveContact(ClampAim(new PointF(origin.X + spillX, origin.Y + spillY), zone), area);
         }
         lastAimAt = streamClock.ElapsedMilliseconds;
         if (!aimIdle.Enabled)
@@ -1838,6 +1907,7 @@ sealed class Viewer : Form, IMessageFilter
         walkKey = Keys.ShiftKey;
         horizontal.Value = 0.43m;
         vertical.Value = 0.15m;
+        invertX.Checked = invertY.Checked = dragFire.Checked = true;
         string path = FindPreviousMap();
         if (!File.Exists(path))
             return;
@@ -1851,7 +1921,13 @@ sealed class Viewer : Form, IMessageFilter
             ushort x, y;
             if (p.Length != 3 || !ushort.TryParse(p[1], out x) || !ushort.TryParse(p[2], out y))
                 continue;
-            if (p[0] == "sens" && x >= 1 && x <= 500 && y >= 1 && y <= 500)
+            if (p[0] == "axes" && x <= 3 && y <= 1)
+            {
+                invertX.Checked = (x & 1) != 0;
+                invertY.Checked = (x & 2) != 0;
+                dragFire.Checked = y == 1;
+            }
+            else if (p[0] == "sens" && x >= 1 && x <= 500 && y >= 1 && y <= 500)
             {
                 horizontal.Value = x / 100m;
                 vertical.Value = y / 100m;
@@ -1916,6 +1992,8 @@ sealed class Viewer : Form, IMessageFilter
             {
                 var lines = new List<string> { String.Format(CultureInfo.InvariantCulture, "sens,{0:0},{1:0}",
                                                              horizontal.Value * 100, vertical.Value * 100),
+                                               "axes," + ((invertX.Checked ? 1 : 0) | (invertY.Checked ? 2 : 0)) +
+                                                   "," + (dragFire.Checked ? 1 : 0),
                                                "cursorKey," + (int)aimKey + ",0",
                                                "walkKey," + (int)walkKey + ",0" };
                 foreach (var kv in quick)

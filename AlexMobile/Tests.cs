@@ -91,6 +91,11 @@ class Tests
             var gains = editor.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<TrackBar>()).ToArray();
             Check(gains.Length == 2 && gains.All(t => t.Visible && t.Bottom <= t.Parent.Height),
                   "ambos deslizadores caben en el panel");
+            var options = editor.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<CheckBox>()).ToArray();
+            Check(options.Length == 3 && options.All(o => o.Visible && o.Checked && o.Bottom <= o.Parent.Height),
+                  "opciones de inversión y disparo visibles");
+            options[0].Checked = false;
+            options[2].Checked = false;
             gains[0].Value = 120;
             gains[1].Value = 90;
             editor.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<Button>())
@@ -113,6 +118,7 @@ class Tests
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
             string path = Path.Combine(Engine.Root, "teclas-usb-vertical.txt");
             Check(File.ReadAllLines(path).Contains("sens,85,54"), "persistir ajustes independientes X e Y");
+            Check(File.ReadAllLines(path).Contains("axes,2,0"), "guardar inversión por eje y modo de disparo");
             Point stored = Viewer.Hid(moved, landscape, 1);
             Check(!editor.Visible && File.ReadAllLines(path).Contains((int)Keys.E + "," + stored.X + "," + stored.Y),
                   "arrastrar, reasignar y guardar tras girar");
@@ -295,10 +301,25 @@ class Tests
                 Point fire = Viewer.Hid(firePoint, area, 0);
                 Check(viewer.Down(Keys.Space) && viewer.Down(Keys.F23) && viewer.PositionOf(Keys.LButton) == fire,
                       "disparar durante el salto sin perder WASD");
+                Check(!viewer.Down(Keys.F2), "el disparo toma el giro sin dejar la cámara pulsada");
+                viewer.AimDelta(55, 22);
+                Point dragged = viewer.PositionOf(Keys.LButton);
+                Check(dragged.X < fire.X && dragged.Y < fire.Y && viewer.Down(Keys.F23) && viewer.Down(Keys.Space),
+                      "invertir ambos ejes al disparar sin soltar salto ni WASD");
+                viewer.AimDelta(-110, -44);
+                Check(viewer.PositionOf(Keys.LButton).X > fire.X && viewer.PositionOf(Keys.LButton).Y > fire.Y,
+                      "invertir el recorrido del disparo en los dos ejes");
+                mouseUp.Invoke(viewer, new object[] { left });
+                var settings = viewer.Controls.OfType<Panel>().Single(c => c.Dock == DockStyle.Right)
+                    .Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<FlowLayoutPanel>())
+                    .SelectMany(c => c.Controls.OfType<CheckBox>()).ToArray();
+                foreach (var setting in settings) setting.Checked = false;
+                viewer.AimDelta(1, 0);
                 Point cameraStart = viewer.PositionOf(Keys.F2);
-                viewer.AimDelta(55, 0);
-                Check(viewer.PositionOf(Keys.F2).X > cameraStart.X && viewer.PositionOf(Keys.LButton) == fire,
-                      "el giro mueve la cámara sin arrastrar el disparo");
+                mouseDown.Invoke(viewer, new object[] { left });
+                viewer.AimDelta(55, 12);
+                Check(viewer.PositionOf(Keys.F2).X > cameraStart.X && viewer.PositionOf(Keys.F2).Y > cameraStart.Y &&
+                      viewer.PositionOf(Keys.LButton) == fire, "modo independiente mantiene la mira y el disparo");
                 mouseDown.Invoke(viewer, new object[] { new MouseEventArgs(MouseButtons.Right, 1, click.X, click.Y, 0) });
                 Check(queue.Last.Value.Split(' ').Length == 16 && viewer.Down(Keys.RButton),
                       "cinco contactos USB en el mismo informe");
