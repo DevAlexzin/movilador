@@ -273,6 +273,7 @@ sealed class Viewer : Form, IMessageFilter
             Release();
             closing = true;
             titleTimer.Stop();
+            aimIdle.Dispose();
             joystickTimer.Dispose();
             walkTimer.Dispose();
             titleTimer.Dispose();
@@ -918,6 +919,7 @@ sealed class Viewer : Form, IMessageFilter
     {
         if (!touching)
             return;
+        aimIdle.Stop();
         joystickTimer.Stop();
         walkTimer.Stop();
         held = Keys.None;
@@ -1041,6 +1043,7 @@ sealed class Viewer : Form, IMessageFilter
     readonly Dictionary<Keys, Point> quick = new Dictionary<Keys, Point>();
     readonly Dictionary<Keys, int> markerSizes = new Dictionary<Keys, int>();
     readonly HashSet<Keys> movement = new HashSet<Keys>();
+    readonly Timer aimIdle = new Timer { Interval = 95 };
     readonly Timer joystickTimer = new Timer { Interval = 35 };
     readonly Timer walkTimer = new Timer { Interval = 55 };
     readonly FlowLayoutPanel commandsBar = new FlowLayoutPanel();
@@ -1199,6 +1202,12 @@ sealed class Viewer : Form, IMessageFilter
         videoSurface.DragOver += dragOver;
         DragDrop += dragDrop;
         videoSurface.DragDrop += dragDrop;
+        aimIdle.Tick += (s, e) =>
+        {
+            aimIdle.Stop();
+            if (held == Aim)
+                Lift();
+        };
         joystickTimer.Tick += (s, e) =>
         {
             joystickTimer.Stop();
@@ -1585,34 +1594,66 @@ sealed class Viewer : Form, IMessageFilter
         videoSurface.Invalidate();
     }
 
+    // Work in displayed coordinates so rotating the phone also rotates the two zones.
+    internal static Rectangle CameraZone(Rectangle area, Point stick)
+    {
+        if (area.Width <= area.Height || area.Width < 10)
+            return area;
+        int width = area.Width * 47 / 100;
+        int left = stick.X < area.Left + area.Width / 2 ? area.Right - width : area.Left;
+        return new Rectangle(left, area.Top, width, area.Height);
+    }
+
+    Rectangle AimArea(Rectangle area)
+    {
+        Point stick;
+        return quick.TryGetValue(Joystick, out stick) ? CameraZone(area, Marker(stick, area, rotation)) : area;
+    }
+
+    Point AimOrigin(Rectangle area, Rectangle zone)
+    {
+        Point saved = Marker(quick[Aim], area, rotation);
+        if (zone.Contains(saved))
+            return saved;
+        // An older profile may have its camera marker over the movement pad.
+        // Use the opposite side for this session without changing the saved profile.
+        return new Point(zone.Left + zone.Width / 2, zone.Top + zone.Height / 2);
+    }
+
     void MoveAim(Point mouse)
     {
+        if (!cursorLocked || !aiming || frame == null || message != null)
+            return;
         Point center = CursorCenter();
         if (mouse == center)
             return;
         Cursor.Position = PointToScreen(center);
         if (touching && held != Aim)
             return;
+
         Rectangle area = VideoRect();
+        Rectangle zone = AimArea(area);
         if (!touching)
         {
-            aimPosition = Marker(quick[Aim], area, rotation);
-            SetContact(Aim, quick[Aim]);
-            return;
+            Point origin = AimOrigin(area, zone);
+            aimPosition = origin;
+            SetContact(Aim, Hid(origin, area, rotation));
         }
         var next = aimPosition;
         next.X += (mouse.X - center.X) * (float)horizontal.Value;
         next.Y += (mouse.Y - center.Y) * (float)vertical.Value;
-        var point = Point.Round(next);
-        if (!area.Contains(point))
+        Point point = Inside(Point.Round(next), zone);
+        Point contact = Hid(point, area, rotation);
+        if (contact != last)
+            SetContact(Aim, contact);
+        if (!zone.Contains(Point.Round(next)))
         {
             Lift();
             return;
         }
         aimPosition = next;
-        Point contact = Hid(point, area, rotation);
-        if (contact != last)
-            SetContact(Aim, contact);
+        aimIdle.Stop();
+        aimIdle.Start();
     }
     internal static Point Marker(Point hid, Rectangle area, int turn)
     {
@@ -1998,7 +2039,7 @@ sealed class Viewer : Form, IMessageFilter
         using (var accent = new Pen(EditorWine, 2))
         foreach (var kv in quick)
         {
-            Point p = Marker(kv.Value, r, rotation);
+            Point p = !editing && kv.Key == Aim ? AimOrigin(r, AimArea(r)) : Marker(kv.Value, r, rotation);
             int radius = MarkerRadius(kv.Key);
             Pen edge = editing && kv.Key == selected ? accent : outline;
             if (kv.Key == Joystick)
