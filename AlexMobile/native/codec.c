@@ -14,12 +14,14 @@ typedef struct {
     AVCodecContext *decoder;
     AVFrame *frame;
     AVFrame *download;
+    AVFrame *output;
     struct SwsContext *scale;
 } Decoder;
 
 API void media_close(Decoder *s) {
     if (!s) return;
     sws_freeContext(s->scale);
+    av_frame_free(&s->output);
     av_frame_free(&s->download);
     av_frame_free(&s->frame);
     avcodec_free_context(&s->decoder);
@@ -89,7 +91,7 @@ API int media_video_gpu(Decoder *s) {
 }
 
 API int media_pixels(Decoder *s, uint8_t *pixels, int stride, int w, int h) {
-    if (!s || !pixels || w <= 0 || h <= 0 || stride < w * 4) return 0;
+    if (!s || !pixels || w <= 0 || h <= 0 || w > 8192 || stride < w * 4) return 0;
     AVFrame *f=s->frame;
     if (w > f->width || h > f->height) return 0;
     if (media_video_gpu(s)) {
@@ -97,12 +99,29 @@ API int media_pixels(Decoder *s, uint8_t *pixels, int stride, int w, int h) {
         if (av_hwframe_transfer_data(s->download, f, 0) < 0) return 0;
         f = s->download;
     }
-    s->scale=sws_getCachedContext(s->scale,f->width,f->height,f->format,w,h,AV_PIX_FMT_BGRA,
-                                   SWS_FAST_BILINEAR,NULL,NULL,NULL);
-    uint8_t *planes[4]={pixels,NULL,NULL,NULL};
-    int strides[4]={stride,0,0,0};
-    return s->scale && sws_scale(s->scale,(const uint8_t *const*)f->data,f->linesize,
-                                0,f->height,planes,strides)==h;
+    // A WinForms bitmap may have only four-byte row alignment. Give swscale its own
+    // aligned frame and copy only the visible pixel bytes into the bitmap.
+    if (!s->output || s->output->width != w || s->output->height != h) {
+        av_frame_free(&s->output);
+        s->output = av_frame_alloc();
+        if (!s->output) return 0;
+        s->output->format = AV_PIX_FMT_BGRA;
+        s->output->width = w;
+        s->output->height = h;
+        if (av_frame_get_buffer(s->output, 32) < 0) {
+            av_frame_free(&s->output);
+            return 0;
+        }
+    }
+    s->scale = sws_getCachedContext(s->scale, f->width, f->height, f->format, w, h, AV_PIX_FMT_BGRA,
+                                    SWS_FAST_BILINEAR, NULL, NULL, NULL);
+    if (!s->scale || sws_scale(s->scale, (const uint8_t *const *)f->data, f->linesize,
+                               0, f->height, s->output->data, s->output->linesize) != h)
+        return 0;
+    for (int row = 0; row < h; ++row)
+        memcpy(pixels + (size_t)row * stride,
+               s->output->data[0] + (size_t)row * s->output->linesize[0], (size_t)w * 4);
+    return 1;
 }
 
 API int media_pcm(Decoder *s, int16_t *pcm, int capacity) {

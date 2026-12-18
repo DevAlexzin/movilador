@@ -1,10 +1,10 @@
 # Alex Mobile · DevAlexzin
 
-Versión 1.5.5 para Windows. En iPhone con iOS 27 o posterior, abre **iPhone → Preparar esta PC** y pulsa **Iniciar transmisión**. El visor USB incluye vídeo HEVC, audio AAC-ELD, un editor de controles sobre el juego (**F5**) y pantalla completa sin bordes (**F11**). En Android puedes usar scrcpy con el editor visual y los ajustes de cámara.
+Versión 1.5.6 para Windows. En iPhone con iOS 27 o posterior, abre **iPhone → Preparar esta PC** y pulsa **Iniciar transmisión**. El visor USB incluye vídeo HEVC, audio AAC-ELD, un editor de controles sobre el juego (**F5**) y pantalla completa sin bordes (**F11**). En Android puedes usar scrcpy con el editor visual y los ajustes de cámara.
 
 **[Descargar instalador de Windows](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile-Setup.exe)** · [Ejecutable portátil](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile.exe) · [Guía y pruebas](AlexMobile/README.md) · [SHA-256](AlexMobile/SHA256SUMS.txt)
 
-Versión de prueba sin firma digital. Necesitas Internet para preparar el motor y Dispositivos Apple para iPhone. El visor intenta decodificar mediante Direct3D 11 y puede usar la CPU si la aceleración no está disponible. La calidad inicial limita el vídeo procesado a 1280 × 720 en horizontal o 720 × 1280 en vertical. **F10** alterna entre ese límite y el tamaño nativo. Los FPS dependen del equipo y del juego.
+Versión de prueba sin firma digital. Necesitas Internet para preparar el motor y Dispositivos Apple para iPhone. El visor abre la transmisión por CPU. Cuando ya se vea la imagen, **F12** permite probar Direct3D 11. La calidad inicial limita el vídeo procesado a 1280 × 720 en horizontal o 720 × 1280 en vertical. **F10** alterna entre ese límite y el tamaño nativo. Los FPS dependen del equipo y del juego.
 
 ![Inicio de Alex Mobile en el entorno de pruebas](AlexMobile/preview.png)
 

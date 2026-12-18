@@ -40,6 +40,7 @@ sealed class Viewer : Form
     Bitmap frame, readyFrame, spareFrame;
     volatile bool closing, muted;
     volatile bool nativeSize;
+    volatile bool useGpu;
     volatile string videoBackend = "HEVC";
     bool touching, typing, repaintQueued, fullscreen;
     Rectangle windowBounds;
@@ -336,9 +337,17 @@ sealed class Viewer : Form
     {
         try
         {
-            if (!Direct.Verified(Direct.DirectoryPath) ||
-                LoadLibraryEx(Path.Combine(Direct.DirectoryPath, "AlexMedia.dll"), IntPtr.Zero, 0x900) == IntPtr.Zero)
-                throw new IOException("Vuelve a preparar el motor USB desde Alex Mobile.");
+            if (!Direct.Verified(Direct.DirectoryPath))
+            {
+                Report("Alex Mobile · DLL / START\n\nVuelve a preparar el motor USB desde Alex Mobile.");
+                return;
+            }
+            if (LoadLibraryEx(Path.Combine(Direct.DirectoryPath, "AlexMedia.dll"), IntPtr.Zero, 0x900) == IntPtr.Zero)
+            {
+                int error = Marshal.GetLastWin32Error();
+                Report(Explain("DLL", "START") + "\nWindows · " + error);
+                return;
+            }
             var info = new ProcessStartInfo(Direct.ProgramPath(Direct.DirectoryPath)) { WorkingDirectory =
                                                                                             Direct.DirectoryPath,
                                                                                         CreateNoWindow = true,
@@ -356,9 +365,9 @@ sealed class Viewer : Form
             titleTimer.Start();
             Task.Run((Action)ReadStream);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            Report("No se pudo abrir el motor USB. Pulsa Preparar esta PC y vuelve a intentarlo.");
+            Report(Explain("ENGINE", "START") + "\n" + ex.GetType().Name + " · " + ex.HResult.ToString("X8"));
         }
     }
     void Report(string text)
@@ -510,9 +519,8 @@ sealed class Viewer : Form
         string operation = "HEVC";
         try
         {
-            video = media_open(2);
-            if (video == IntPtr.Zero)
-                video = media_open(0);
+            // Open the USB stream with the software decoder before trying a graphics driver.
+            video = media_open(0);
             if (video == IntPtr.Zero)
             {
                 Report("No se pudo iniciar el decodificador HEVC incluido.");
@@ -529,6 +537,7 @@ sealed class Viewer : Form
                 sound = "Audio no disponible · " + ex.GetType().Name;
             }
             int failures = 0;
+            bool started = false, usingGpu = false;
             while (!closing)
             {
                 operation = "PIPE";
@@ -541,6 +550,20 @@ sealed class Viewer : Form
                     continue;
                 }
                 operation = "HEVC";
+                if (started && useGpu != usingGpu)
+                {
+                    int mode = useGpu ? 2 : 0;
+                    var decoder = media_open(mode);
+                    if (decoder != IntPtr.Zero)
+                    {
+                        media_close(video);
+                        video = decoder;
+                        usingGpu = mode == 2;
+                        RequestFrame();
+                    }
+                    else
+                        useGpu = usingGpu;
+                }
                 int w, h;
                 int result = media_decode(video, data, data.Length, out w, out h);
                 if (result < 0)
@@ -552,6 +575,7 @@ sealed class Viewer : Form
                         video = media_open(0);
                         if (video == IntPtr.Zero)
                             throw new InvalidOperationException("HEVC");
+                        useGpu = usingGpu = false;
                         videoBackend = "CPU";
                         failures = 0;
                     }
@@ -573,9 +597,12 @@ sealed class Viewer : Form
                     video = media_open(0);
                     if (video == IntPtr.Zero)
                         throw new InvalidOperationException("HEVC");
+                    useGpu = usingGpu = false;
                     videoBackend = "CPU";
                     RequestFrame();
                 }
+                else
+                    started = true;
             }
         }
         catch (Exception ex)
@@ -1246,6 +1273,11 @@ sealed class Viewer : Form
         {
             nativeSize = !nativeSize;
             RequestFrame();
+            return;
+        }
+        if (e.KeyCode == Keys.F12)
+        {
+            useGpu = !useGpu;
             return;
         }
         if (e.KeyCode == Keys.F5)

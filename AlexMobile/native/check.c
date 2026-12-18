@@ -5,6 +5,7 @@
 #endif
 #include <assert.h>
 #include <stdio.h>
+#include <string.h>
 
 int main(int argc, char **argv) {
     Decoder *a=media_open(1);
@@ -25,6 +26,12 @@ int main(int argc, char **argv) {
         assert(bitmap[0]<10 && bitmap[1]<10 && bitmap[2]>230);
         printf("HEVC %dx%d -> %dx%d (%s) BGR %d %d %d\n",w,h,w/2,h/2,media_video_gpu(v)?"D3D11":"CPU",
                bitmap[0],bitmap[1],bitmap[2]);
+        size_t tight = 321 * 4 * 179;
+        memset(bitmap, 0xa5, tight + 64);
+        assert(media_pixels(v, bitmap, 321 * 4, 321, 179));
+        for (size_t i = tight; i < tight + 64; ++i)
+            assert(bitmap[i] == 0xa5);
+        puts("HEVC 321x179: bitmap sin bytes de relleno");
         media_close(v);
         av_free(bitmap);
     }

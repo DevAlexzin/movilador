@@ -13,7 +13,7 @@ namespace AlexMobile
 {
 internal static class Direct
 {
-    public static readonly string DirectoryPath = Path.Combine(Engine.Root, "usb-1.5.5");
+    public static readonly string DirectoryPath = Path.Combine(Engine.Root, "usb-1.5.6");
     static readonly string[] components = { "AlexUSB.exe", "AlexMedia.dll" };
     public static string ProgramPath(string dir)
     {
@@ -192,7 +192,7 @@ public partial class Dashboard
         Txt(b,
             "El visor incluye HEVC y audio. Usa el ratón para tocar y deslizar sobre la pantalla.\n" +
                 "F6 gira la imagen, F7 silencia, F8 activa la escritura y F9 vuelve al inicio del iPhone.\n" +
-                "F5 para mapear. Haz clic en un botón, pulsa una tecla y vuelve a pulsar F5.",
+                "F5 abre el mapeador, F11 alterna pantalla completa y F12 prueba la GPU durante la transmisión.",
             20, 50, 734, 78, 15, false, true);
         launchLink = Btn(b, "Iniciar transmisión", 20, 150, 216, () => Run(StartLink), true);
         Btn(b, "Mapear teclas", 250, 150, 207,
@@ -227,14 +227,14 @@ public partial class Dashboard
     {
         if (appleProcess != null || airProcess != null || player != null || armed || mirror != null)
             throw new IOException("Cierra los otros receptores y desactiva el mapeador primero.");
-        bool ok = false;
-        usbState = await Task.Run(() => Direct.Probe(out ok));
-        usbAllowed = ok;
-        if (!ok)
+        if (!usbAllowed)
             throw new IOException(usbState);
         await PrepareLink();
         link = Process.Start(new ProcessStartInfo(
-            Application.ExecutablePath, "--visor-usb") { WorkingDirectory = linkDir, UseShellExecute = false });
+            Application.ExecutablePath, "--visor-usb") { WorkingDirectory = linkDir, UseShellExecute = false,
+                                                        RedirectStandardError = true });
+        if (link == null)
+            throw new IOException("Windows no pudo abrir la ventana del visor USB.");
         if (iosMap)
         {
             shot?.Dispose();
@@ -244,7 +244,10 @@ public partial class Dashboard
     }
     async void WatchLink(Process session)
     {
+        var diagnostic = session.StandardError.ReadToEndAsync();
         await Task.Run(() => session.WaitForExit());
+        int exitCode = session.ExitCode;
+        string detail = (await diagnostic).Trim();
         if (closed)
             return;
         Disarm();
@@ -264,6 +267,13 @@ public partial class Dashboard
         if (tab == "Mapeador" || tab == "Cámara")
             Build();
         RefreshState();
+        if (exitCode != 0)
+        {
+            string error = "El visor USB se cerró (Windows 0x" + exitCode.ToString("X8") + ").";
+            if (detail.Length > 0)
+                error += "\n" + detail;
+            Error(new IOException(error));
+        }
         await ProbePhone();
     }
 

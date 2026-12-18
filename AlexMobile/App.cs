@@ -17,7 +17,7 @@ public partial class Dashboard : Form
 {
     const string Repo = "https://github.com/DevAlexzin/movilador";
     const string ArtUrl = "https://cdn.imagetourls.com/uploads/tyImg/QaMsXKgT.jpg";
-    const string VersionNumber = "1.5.5";
+    const string VersionNumber = "1.5.6";
     static readonly Color Red = Color.FromArgb(211, 29, 57);
     Color bg, card, ink, dim, field;
     readonly string settings = Path.Combine(Engine.Root, "perfiles.xml"),
@@ -1189,7 +1189,15 @@ public partial class Dashboard : Form
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
         if (args.Length==1 && args[0]=="--visor-usb")
         {
-            Application.Run(new Viewer());
+            try
+            {
+                Application.Run(new Viewer());
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("VISOR / START · " + ex.GetType().Name + " · " + ex.HResult.ToString("X8"));
+                Environment.ExitCode = 1;
+            }
             return;
         }
         using (var mutex = new System.Threading.Mutex(false, "Local\\DevAlexzin.AlexMobile"))
