@@ -312,6 +312,21 @@ class Tests
                 viewer.AimDelta(-110, -44);
                 Check(viewer.PositionOf(Keys.LButton).X < fire.X && viewer.PositionOf(Keys.LButton).Y < fire.Y,
                       "mover a la izquierda y arriba al disparar");
+                queue.Clear();
+                viewer.AimDelta(3000, 0);
+                Check(viewer.Down(Keys.F2) && viewer.Down(Keys.LButton), "continuar el giro al llegar al borde del disparo");
+                Point heldFire = viewer.PositionOf(Keys.LButton);
+                bool continuous = true;
+                for (int i = 0; i < 225000; i++)
+                {
+                    Point before = viewer.PositionOf(Keys.F2);
+                    viewer.AimDelta(i < 112500 ? 12 : -12, 0);
+                    if (viewer.PositionOf(Keys.F2) == before || viewer.PositionOf(Keys.LButton) != heldFire ||
+                        !viewer.Down(Keys.F23) || !viewer.Down(Keys.Space))
+                        continuous = false;
+                    if (i % 1000 == 0) queue.Clear();
+                }
+                Check(continuous, "225000 movimientos sin atasco ni interrupción de disparo, salto o WASD");
                 mouseUp.Invoke(viewer, new object[] { left });
                 var settings = viewer.Controls.OfType<Panel>().Single(c => c.Dock == DockStyle.Right)
                     .Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<FlowLayoutPanel>())

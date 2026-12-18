@@ -1252,6 +1252,7 @@ sealed class Viewer : Form, IMessageFilter
     Keys tool, dragging, selected, rebinding, pendingReplacement, assignmentKeyDown;
     Keys aimKey = Keys.X, walkKey = Keys.ShiftKey, aimReleaseDown;
     PointF aimPosition;
+    bool continuedFireTurn;
     readonly ClickFilter clickFilter = new ClickFilter();
 
     internal sealed class ClickFilter
@@ -1746,6 +1747,7 @@ sealed class Viewer : Form, IMessageFilter
         if (key == Keys.LButton && cursorLocked)
         {
             clickFilter.Begin(streamClock.ElapsedMilliseconds);
+            continuedFireTurn = false;
             if (dragFire.Checked)
             {
                 Lift(Aim);
@@ -1871,7 +1873,7 @@ sealed class Viewer : Form, IMessageFilter
         if (!clickFilter.Accept(ref dx, ref dy, streamClock.ElapsedMilliseconds))
             return;
         Rectangle area = VideoRect();
-        bool firing = dragFire.Checked && Down(Keys.LButton);
+        bool firing = dragFire.Checked && Down(Keys.LButton) && !continuedFireTurn;
         Rectangle zone = AimArea(area);
         if (firing && !zone.Contains(Marker(quick[Keys.LButton], area, rotation)))
             zone = area;
@@ -1891,24 +1893,30 @@ sealed class Viewer : Form, IMessageFilter
         PointF clipped = ClampAim(next, zone);
         if (firing)
         {
-            // Games that lock camera control to the firing finger need the drag
-            // on that same ID. Never synthesize a second shot at the edge.
             aimPosition = clipped;
             SetContact(Keys.LButton, Hid(clipped, area, rotation));
-            return;
+            if (clipped == next)
+                return;
+            // Keep fire held. Transfer only the remaining motion to the camera.
+            zone = AimArea(area);
         }
-        MoveContact(clipped, area);
-        if (clipped != next)
+        else
+            MoveContact(clipped, area);
+
+        // Preserve travel across edges, including diagonal turns. Bound the work
+        // for malformed or extreme raw mouse packets.
+        for (int pass = 0; clipped != next && pass < 4; pass++)
         {
-            // Start a new swipe immediately, carrying the overflow across the edge.
-            // Never drag the live contact backwards through the game.
+            float spillX = next.X - clipped.X, spillY = next.Y - clipped.Y;
             Lift(Aim);
             var origin = AimOrigin(area, zone);
-            SetContact(Aim, Hid(origin, area, rotation));
-            // Keep headroom for the next packet after a large flick.
-            float spillX = (next.X - clipped.X) % Math.Max(1, zone.Width / 8);
-            float spillY = (next.Y - clipped.Y) % Math.Max(1, zone.Height / 8);
-            MoveContact(ClampAim(new PointF(origin.X + spillX, origin.Y + spillY), zone), area);
+            if (!SetContact(Aim, Hid(origin, area, rotation)))
+                return;
+            if (firing)
+                continuedFireTurn = true;
+            next = new PointF(origin.X + spillX, origin.Y + spillY);
+            clipped = ClampAim(next, zone);
+            MoveContact(clipped, area);
         }
         lastAimAt = streamClock.ElapsedMilliseconds;
         if (!aimIdle.Enabled)
