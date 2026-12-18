@@ -17,7 +17,7 @@ public partial class Dashboard : Form
 {
     const string Repo = "https://github.com/DevAlexzin/movilador";
     const string ArtUrl = "https://cdn.imagetourls.com/uploads/tyImg/QaMsXKgT.jpg";
-    const string VersionNumber = "1.3.0";
+    const string VersionNumber = "1.4.0";
     static readonly Color Red = Color.FromArgb(211, 29, 57);
     Color bg, card, ink, dim, field;
     readonly string settings = Path.Combine(Engine.Root, "perfiles.xml"),
@@ -297,6 +297,9 @@ public partial class Dashboard : Form
             CablePage();
             break;
         case "iPhone":
+            DirectPage();
+            break;
+        case "Otras conexiones":
             ApplePage();
             break;
         case "Inicio":
@@ -715,8 +718,9 @@ public partial class Dashboard : Form
     {
         state.Text = tab == "USB con audio" ? (wire == null ? "LensLink   ·   Windows x64" : "LensLink   ·   USB")
                      : iosMap && (tab == "Cámara" || tab == "Mapeador")
-                         ? (armed ? "iPhone · Teclas activas" : "iPhone · WebDriverAgent")
-                     : tab == "iPhone"                   ? AppleStatus()
+                         ? (armed ? "iPhone · Teclas activas" : link != null ? "iPhone · USB · Experimental" : "iPhone · WebDriverAgent")
+                     : tab == "iPhone" ? DirectStatus()
+                     : tab == "Otras conexiones" ? AppleStatus()
                      : mirror != null && liveFps != null ? "Android   ·   " + liveFps + " FPS renderizados"
                                                          : status;
         if (appleButton != null && !appleButton.IsDisposed)
@@ -824,6 +828,7 @@ public partial class Dashboard : Form
     }
     async Task Scan()
     {
+        if (tab == "iPhone") { await ProbePhone(); return; }
         if (scanning || busy || closed || !Engine.Ready(Dir))
             return;
         scanning = true;
@@ -1000,10 +1005,10 @@ public partial class Dashboard : Form
     int xPos = 50, yPos = 50;
     void Mapper()
     {
-        var model = iosMap ? prefs.Iphone : P;
+        var model = iosMap ? AppleMap : P;
         var a = Box(page, 0, 82, 772, 555);
         Btn(a, "Android", 16, 10, 122, () => SwitchMap(false), !iosMap);
-        Btn(a, "iPhone · WDA", 148, 10, 155, () => SwitchMap(true), iosMap);
+        Btn(a, link != null ? "iPhone · USB" : "iPhone · WDA", 148, 10, 155, () => SwitchMap(true), iosMap);
         Btn(a, "Editor visual", 320, 10, 193, () => Editor(model));
         Btn(a, "Cámara y ratón", 527, 10, 224,
             () =>
@@ -1063,7 +1068,7 @@ public partial class Dashboard : Form
                               throw new Exception("Detén el mapeador antes de capturar.");
                           if (iosMap)
                           {
-                              var image = await Wda.Capture();
+                              var image = link == null ? await Wda.Capture() : await CaptureLink();
                               var previousImage = shot;
                               view.Image = shot = image;
                               if (previousImage != null)
@@ -1171,7 +1176,8 @@ public partial class Dashboard : Form
                 }
             });
         Txt(a,
-            iosMap ? "Requiere WebDriverAgent local (puerto 8100) y el vídeo en primer plano."
+            iosMap && link != null ? "Captura el juego visible. Asigna puntos solo dentro del vídeo. Mantén el tamaño y el foco de iPhone Link."
+            : iosMap ? "Requiere WebDriverAgent local (puerto 8100) y el vídeo en primer plano."
                    : "Con el mapeador activo solo se envían las teclas asignadas. Usa la ventana de scrcpy.",
             501, 452, 250, 95, 13, false, true);
     }

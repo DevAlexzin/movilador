@@ -1,10 +1,10 @@
-# Alex Mobile 1.3.0 · DevAlexzin
+# Alex Mobile 1.4.0 · DevAlexzin
 
-Aplicación independiente para ver y controlar un Android desde Windows 10 u 11 con .NET Framework 4.8. Usa [scrcpy 5.1 de Genymobile](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) y ADB. Para iPhone se integra [iMirror preview 1](https://github.com/phh235/iphone-mirror-windows/releases/tag/v0.1.0-preview.1), aplicación externa para Windows x64.
+Aplicación independiente para ver y controlar un Android desde Windows 10 u 11 con .NET Framework 4.8. Usa [scrcpy 5.1 de Genymobile](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) y ADB. Para iPhone con iOS 27 se utiliza iPhone Link. Entre las alternativas se incluye [iMirror preview 1](https://github.com/phh235/iphone-mirror-windows/releases/tag/v0.1.0-preview.1), aplicación externa para Windows x64.
 
 ## Editor y cámara
 
-1. Con el móvil conectado y el juego en la orientación deseada, abre **Mapeador**. Elige Android o iPhone y pulsa **Capturar pantalla**. Para Android hazlo antes de iniciar scrcpy. Para iPhone necesitas WDA. Las capturas quedan en memoria.
+1. Con el móvil conectado y el juego en la orientación deseada, abre **Mapeador**. Elige Android o iPhone y pulsa **Capturar pantalla**. Para Android hazlo antes de iniciar scrcpy. Para iPhone abre iPhone Link o conecta WDA si utilizas otro receptor. Las capturas quedan en memoria.
 2. En **Editor visual**, haz clic en la captura para crear un círculo. Arrastra para moverlo, usa la rueda para cambiar su tamaño o haz clic derecho para elegir otra tecla. **Asignar tecla** espera la siguiente tecla o botón sobre el lienzo. Para definir el centro de cámara crea un círculo provisional y pulsa **Centro de cámara**. El punto dorado muestra dónde comienza el giro. Pulsa **Guardar mapa**.
 3. En **Cámara y ratón**, aplica un ajuste al perfil activo. El editor modifica una captura estática, así que vuelve a capturar si giras el teléfono o cambias el diseño del juego.
 
@@ -31,12 +31,23 @@ El contador opcional de **Vídeo y audio** se coloca abajo a la izquierda. Mide 
 
 ![Pantalla de iPhone en Alex Mobile](iphone.png)
 
+### iOS 27 o posterior por USB sin apps en el teléfono
+
+1. Instala Alex Mobile y [Dispositivos Apple](https://apps.microsoft.com/detail/9np83lwlpz9k) en Windows 10 u 11 de 64 bits con soporte HEVC. Conecta un solo iPhone por USB con un cable de datos, desbloquéalo y acepta **Confiar** en tu PC.
+2. En Ajustes → Privacidad y seguridad activa **Modo desarrollador**. Reinicia y confirma si iOS lo pide. Si falta el menú, revisa la opción **iOS Developer Mode** de iPhone Link tras preparar el motor.
+3. Abre **iPhone → Preparar esta PC**. Alex Mobile consulta los dispositivos USB y solicita el modelo y la versión al servicio de Apple. La detección se actualiza cada cuatro segundos en esta página. No acredita que el modo desarrollador esté activo.
+4. Acepta la descarga de [iPhone Link 5.1.0 de Kelvin Daniyar](https://github.com/kelvindaniyar/iphone-link/releases/tag/v5.1.0) (GPL-3.0, ZIP portátil de 11 MiB). Alex Mobile comprueba el SHA-256 del paquete y verifica el EXE y las dos DLL antes de abrirlo. Es un proceso externo que incluye sincronización de portapapeles y LocalSend. Revisa sus ajustes de privacidad, usa una red de confianza y cierra el motor al terminar.
+5. Pulsa **Abrir iPhone Link**, elige USB e inicia la conexión. La preparación inicial de la imagen de desarrollo de Apple puede necesitar Internet. Selecciona **This PC (USB)** o **Di PC ini (USB)** en Audio. Alt+M cambia el silencio. Si falta el decodificador HEVC de Windows puede ser necesaria la extensión de Microsoft.
+6. Usa el ratón para tocar y arrastrar. Para jugar, abre el juego, elige la orientación definitiva y pulsa **Mapear teclas → Capturar pantalla**. Deja visible la ventana completa sin superposiciones. La captura local incluye toda el área de la ventana, incluso cualquier contenido superpuesto. Define puntos únicamente dentro del juego, guarda cada tecla y pulsa **Activar teclas**. Vuelve al vídeo. Repite la captura si giras el teléfono, cambias el tamaño o abres otra sesión.
+
+Este modo no necesita LensLink ni WDA. El mapeador intenta enviar clics y arrastres de Windows a la ventana capturada mientras está en primer plano. Los ajustes son independientes de WDA. Es experimental y de un gesto a la vez. No permite mantener un joystick mientras se dispara. Las teclas también pueden activar atajos propios del motor. Desactiva el mapa antes de salir del juego. El motor anuncia audio de 48 kHz y hasta 60 FPS. No se ha verificado en un iPhone 15 físico ni se garantiza latencia cero.
+
 ### USB con audio mediante LensLink (experimental)
 
 ![USB con audio](usb.png)
 
 1. Instala Apple Devices o iTunes en Windows x64 y [LensLink Camera](https://apps.apple.com/app/lenslink-camera/id6790673163) en el iPhone. Cierra otros receptores y conecta un solo iPhone por USB. Desbloquéalo y acepta Confiar únicamente en tu propio equipo.
-2. En **iPhone → USB con audio**, pulsa **Preparar este PC**. Comprueba cuántos teléfonos USB detecta el servicio de Apple. No cambia controladores. Pulsa **Instalar reproductor** para descargar [FFmpeg Essentials 9.1](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) (114 MiB). La aplicación verifica el paquete y FFplay mediante SHA-256.
+2. En **iPhone → Otras conexiones → USB con audio**, pulsa **Preparar este PC**. Comprueba cuántos teléfonos USB detecta el servicio de Apple. No cambia controladores. Pulsa **Instalar reproductor** para descargar [FFmpeg Essentials 9.1](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) (114 MiB). La aplicación verifica el paquete y FFplay mediante SHA-256.
 3. En LensLink elige **Mirror Screen → LensLink Screen → Iniciar transmisión**. Se comparte la pantalla completa, incluidas notificaciones. En el PC elige el audio y pulsa **Iniciar USB**. Para finalizar pulsa **Detener USB** y detén también la emisión en el iPhone.
 4. El receptor usa [el protocolo de LensLink](https://github.com/MyNamesEMurray/LensLink/blob/v1.17.1/docs/PROTOCOL.md) por el servicio local de Apple. FFplay reproduce H.264 o HEVC. Windows recibe audio de la app en PCM estéreo de 48 kHz cuando iOS lo permite. El búfer de audio parte de 50 ms. Sube el valor si hay cortes. El audio y el vídeo se reproducen por separado y pueden quedar desfasados.
 
@@ -44,7 +55,7 @@ Este modo es independiente de iMirror y no requiere OBS. La [extensión de panta
 
 ### USB con iMirror
 
-1. Instala [Apple Devices](https://support.apple.com/es-es/118290). Abre Alex Mobile y pulsa **iPhone → Instalar iMirror**. Acepta la descarga opcional de 29 MB. Es una versión de prueba externa sin firma. Se verifica el SHA-256 del ZIP antes de extraerlo.
+1. Instala [Apple Devices](https://support.apple.com/es-es/118290). Abre Alex Mobile y pulsa **iPhone → Otras conexiones → Instalar iMirror**. Acepta la descarga opcional de 29 MB. Es una versión de prueba externa sin firma. Se verifica el SHA-256 del ZIP antes de extraerlo.
 2. Conecta el cable de datos, desbloquea el teléfono y pulsa **Confiar** únicamente si reconoces el ordenador.
 3. Pulsa **Iniciar iMirror**. La imagen se abre en su propia ventana. Si la detección automática falla, usa **Settings → Connection → USB**, elige el teléfono y pulsa **Connect**. Confirma que la imagen responde al mover la pantalla. Para la conexión inalámbrica selecciona Wireless y usa Duplicar pantalla desde el centro de control en la misma red.
 4. Para el control opcional activa Bluetooth y Control en iMirror. En iPhone activa AssistiveTouch en Ajustes → Accesibilidad → Tocar y empareja el PC desde Dispositivos. Requiere un adaptador compatible. Consulta la [guía del motor](https://github.com/phh235/iphone-mirror-windows/blob/main/docs/USER_GUIDE.md).
@@ -53,14 +64,14 @@ Para duplicar por USB con iMirror puedes dejar desactivado el modo desarrollador
 
 ### AirPlay con sonido en el PC
 
-1. En la pestaña **iPhone** elige **Instalar AirPlay**. Alex Mobile comprueba el SHA-256 de [UxPlay Windows 2.0.0.1736](https://github.com/leapbtw/uxplay-windows/releases/tag/2.0.0.1736) antes de extraerlo. Es un programa externo sin firma. Puede requerir Bonjour y permiso del firewall para redes privadas.
+1. En **iPhone → Otras conexiones** elige **Instalar AirPlay**. Alex Mobile comprueba el SHA-256 de [UxPlay Windows 2.0.0.1736](https://github.com/leapbtw/uxplay-windows/releases/tag/2.0.0.1736) antes de extraerlo. Es un programa externo sin firma. Puede requerir Bonjour y permiso del firewall para redes privadas.
 2. Usa una red privada de confianza. Conecta el PC por Ethernet al mismo router que el iPhone si puedes. Cierra otros receptores. Selecciona **Habilitar audio en el PC** y pulsa **Iniciar AirPlay**. En el iPhone abre Centro de control → Duplicar pantalla → Alex-Mobile. Introduce el PIN mostrado arriba en Alex Mobile.
 3. Para cambiar ajustes sal de UxPlay con **Quit** desde la bandeja de Windows. Alex Mobile guarda una copia de la configuración previa en `%APPDATA%\leapbtw\uxplay-windows` y trata de restaurarla al salir si el archivo no ha cambiado.
 4. El perfil de 120 FPS solicita 1280 × 720 y un búfer de audio de 20 ms en WASAPI. El búfer inicial es de 50 ms. Si escuchas cortes prueba 50 u 80 ms. Con aceleración automática el motor elige el decodificador disponible. Desactívala para probar decodificación por software. El modo de baja latencia desactiva la sincronización por marcas de tiempo y puede producir desfase entre imagen y sonido.
 
 El iPhone y la aplicación deciden la frecuencia y el contenido que envían. Algunas apps restringen el audio y el vídeo. La opción de 120 FPS es una solicitud al emisor. El contador de scrcpy solo funciona en Android.
 
-### Mapeador experimental de iPhone
+### Mapeador WDA para iMirror, UxPlay y LensLink
 
 Necesitas [WebDriverAgent](https://github.com/appium/WebDriverAgent) firmado y en ejecución en tu iPhone, con un túnel local que permita acceder al servicio por `127.0.0.1:8100`. La preparación puede requerir Mac, Xcode, modo desarrollador y firma de Apple. Alex Mobile no instala ni firma WDA. Usa solo un teléfono propio, mantén el puerto privado y cierra el túnel al terminar.
 
@@ -107,8 +118,8 @@ En Linux con Bash, Mono (mcs, WinForms, libgdiplus), NSIS 3 y sha256sum, ejecuta
 ```sh
 ./build.sh
 xvfb-run -a ./test.sh
-# Para probar también los paquetes de scrcpy, iMirror, UxPlay y FFmpeg
-xvfb-run -a ./test.sh /ruta/scrcpy-win32-v5.1.zip /ruta/scrcpy-win64-v5.1.zip /ruta/iMirror-v0.1.0-windows-x64.zip /ruta/uxplay-windows.zip /ruta/ffmpeg-9.1-essentials_build.zip
+# Para probar también los paquetes de scrcpy, iMirror, UxPlay, FFmpeg e iPhone Link
+xvfb-run -a ./test.sh /ruta/scrcpy-win32-v5.1.zip /ruta/scrcpy-win64-v5.1.zip /ruta/iMirror-v0.1.0-windows-x64.zip /ruta/uxplay-windows.zip /ruta/ffmpeg-9.1-essentials_build.zip /ruta/iPhone-Link-Win64-Native-Rust-v5.1.0.zip
 ```
 
 Las pruebas comprueban argumentos, lectura de dispositivos simulados, perfiles, gestos, rechazo de paquetes alterados y navegación. La captura se tomó con Mono. Quedan pendientes las pruebas nativas de instalación, vídeo, audio y control con Windows y un móvil físico.

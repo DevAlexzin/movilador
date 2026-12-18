@@ -86,6 +86,7 @@ public class Preferences
     public int Index;
     public bool Light, X86;
     public int UsbBuffer = 50;
+    public Profile DirectMap = new Profile { Name = "USB · iOS 27" };
     public Profile Iphone =
         new Profile { Name = "iPhone", Camera = new CameraOptions { Hold = "Ctrl der" }, Fps = 120, Size = 1280 };
     public bool AutoGpu = true, ShowFps = true;
@@ -244,7 +245,7 @@ public static class Engine
         }
     }
     public static async Task Install(bool x86, Action<int> report, bool apple = false, bool air = false,
-                                     bool cable = false)
+                                     bool cable = false, bool direct = false)
     {
         string zip = Path.Combine(Root, Guid.NewGuid().ToString("N") + ".zip");
         try
@@ -253,7 +254,8 @@ public static class Engine
             {
                 client.DownloadProgressChanged += (s, e) => report(e.ProgressPercentage);
                 await client.DownloadFileTaskAsync(
-                    new Uri(cable   ? Cable.Url
+                    new Uri(direct ? Direct.Url
+                            : cable   ? Cable.Url
                             : air   ? AirUrl
                             : apple ? AppleUrl
                                     : "https://github.com/Genymobile/scrcpy/releases/download/v5.1/" + Folder(x86) +
@@ -262,7 +264,9 @@ public static class Engine
             }
             await Task.Run(() =>
                            {
-                               if (cable)
+                               if (direct)
+                                   Direct.Extract(zip, Root);
+                               else if (cable)
                                    ExtractCable(zip, Root);
                                else if (air)
                                    ExtractAir(zip, Root);

@@ -35,7 +35,7 @@ internal static class Cable
         }
         return data;
     }
-    static TcpClient Local()
+    internal static TcpClient Local()
     {
         var c = new TcpClient { NoDelay = true, ReceiveTimeout = 12000, SendTimeout = 3000 };
         try
@@ -50,12 +50,12 @@ internal static class Cable
                 "Inicia Apple Mobile Device Service. Comprueba la instalación de Apple Devices o iTunes.");
         }
     }
-    internal static XmlDocument Plist(Stream stream, int id)
+    internal static XmlDocument Plist(Stream stream, int id, ushort port = 9979)
     {
         var body = id < 0 ? "<string>ListDevices</string>"
                           : "<string>Connect</string><key>DeviceID</key><integer>" + id +
                                 "</integer><key>PortNumber</key><integer>" +
-                                (ushort)IPAddress.HostToNetworkOrder((short)9979) + "</integer>";
+                                (ushort)IPAddress.HostToNetworkOrder(unchecked((short)port)) + "</integer>";
         var data = Encoding.UTF8.GetBytes(
             "<?xml version=\"1.0\"?><plist " +
             "version=\"1.0\"><dict><key>ClientVersionString</key><string>AlexMobile</" +

@@ -49,6 +49,21 @@ class Tests
             {
                 Console.WriteLine("OK rechazo de paquete alterado");
             }
+            bool allowed;
+            Check(Direct.Describe("iPhone15,4", "27.0", out allowed).Contains("iPhone 15") && allowed, "iPhone 15 USB");
+            Direct.Describe("iPhone15,4", "26.5", out allowed);
+            Check(!allowed, "iOS anterior a 27");
+            var stroke = Dashboard.Stroke(new Binding { Action = "Izquierda", X = 5 },
+                                          new System.Drawing.Size(601, 301), 100, System.Drawing.PointF.Empty);
+            Check(stroke[0].X == 30 && stroke[1].X == 0 && stroke[1].Y == 150, "gesto USB en el borde");
+            if (args.Length >= 6)
+            {
+                Direct.Extract(args[5], tmp);
+                string root = Path.Combine(tmp, Direct.Folder);
+                Check(Direct.Verified(root), "iPhone Link 5.1.0 y DLL");
+                File.AppendAllText(Path.Combine(root, "zlaac.dll"), "test");
+                Check(!Direct.Verified(root), "rechazo de DLL alterada");
+            }
             if (args.Length >= 2)
                 foreach (bool x86 in new[] { true, false })
                 {

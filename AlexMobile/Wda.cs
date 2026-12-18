@@ -143,11 +143,11 @@ public partial class Dashboard
             Disarm();
             return;
         }
-        if (appleProcess == null && airProcess == null && player == null)
+        if (link == null && appleProcess == null && airProcess == null && player == null)
             throw new Exception("Inicia primero el vídeo de iPhone desde Alex Mobile.");
-        if (new[] { appleProcess, airProcess, player }.Count(x => x != null) > 1)
+        if (new[] { appleProcess, airProcess, player, link }.Count(x => x != null) > 1)
             throw new Exception("Mantén abierto un solo receptor de iPhone para asignar el control.");
-        var p = prefs.Iphone;
+        var p = AppleMap;
         if (player != null && p.Camera.Enabled && p.Camera.Hold == "Q")
             throw new Exception("FFplay utiliza Q para cerrar el vídeo. Asigna Ctrl der para liberar el cursor.");
         if (mirror != null)
@@ -155,11 +155,21 @@ public partial class Dashboard
         ValidateCamera(p);
         if (p.Width == 0 || p.Keys.Count == 0 && !p.Camera.Enabled)
             throw new Exception("Captura la pantalla y guarda una tecla.");
+        if (link != null)
+        {
+            if (!SameWindowSize()) throw new IOException("Captura el juego en iPhone Link con su tamaño actual.");
+            iosSize = new Size(p.Width, p.Height);
+            wdaWindow = link;
+            armed = true;
+            BeginPolling(p);
+            Build();
+            return;
+        }
         iosSize = await Wda.Screen();
         if (iosSize.Width <= 0 || iosSize.Height <= 0 || (iosSize.Width > iosSize.Height) != (p.Width > p.Height))
             throw new Exception("Vuelve a capturar la pantalla con la orientación actual.");
         wdaId = await Wda.Session();
-        if (appleProcess == null && airProcess == null && player == null)
+        if (link == null && appleProcess == null && airProcess == null && player == null)
             return;
         wdaWindow = player ?? airProcess ?? appleProcess;
         armed = true;
@@ -172,6 +182,11 @@ public partial class Dashboard
         var watch = Stopwatch.StartNew();
         try
         {
+            if (link != null)
+            {
+                await LinkGesture(b, movement);
+                return;
+            }
             if (b.Action == "Vista")
                 await Wda.Pan(wdaId, b, iosSize, movement);
             else

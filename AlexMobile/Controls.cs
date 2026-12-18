@@ -39,7 +39,7 @@ public partial class Dashboard
     }
     void CameraPage()
     {
-        var model = iosMap ? prefs.Iphone : P;
+        var model = iosMap ? AppleMap : P;
         var c = model.Camera;
         var a = Box(page, 0, 80, 772, 558);
         Btn(a, c.LastCm > 0 ? "Giro ≈ " + c.LastCm + " cm" : "Medir giro 360°", 322, 12, 217,
@@ -125,7 +125,7 @@ public partial class Dashboard
             "Pulsa la tecla de captura con el vídeo en primer plano. Esc libera el cursor.\nObservador mide el " +
                 "movimiento sin enviar gestos. El sondeo nativo usa el ritmo de envío.\n125 Hz ≈ 8 ms · 250 Hz = 4 " +
                 "ms. " + "Son objetivos. Windows y el móvil pueden limitar el ritmo.\n" +
-                (iosMap ? "WebDriverAgent envía gestos separados. No admite giros continuos."
+                (iosMap ? "El mapeador de iPhone envía gestos separados. No admite giros continuos."
                         : "Usa la captura con la misma orientación que el juego. Los clics requieren asignación."),
             20, 423, 735, 119, 14, false, true);
     }
@@ -577,14 +577,14 @@ public partial class Dashboard
             uint pid;
             IntPtr win = GetForegroundWindow();
             GetWindowThreadProcessId(win, out pid);
-            bool ios = armed && (Owns(wdaWindow, pid));
+            bool ios = armed && Owns(wdaWindow, pid) && (link == null || win == captureWindow);
             if (!ios && (!P.Map || !Owns(mirror, pid)))
             {
                 if (tracking || aiming || pressed.Count > 0 || applePressed.Count > 0)
                     SuspendAim(true);
                 return;
             }
-            var model = ios ? prefs.Iphone : P;
+            var model = ios ? AppleMap : P;
             if (!Aim(model, ios, win))
                 return;
             foreach (var b in model.Keys)
