@@ -101,6 +101,9 @@ sealed class Viewer : Form
         case "TIME":
             detail = "Se agotó el tiempo de espera del servicio de Apple.";
             break;
+        case "PIPE":
+            detail = "Falló la lectura del canal local del motor USB.";
+            break;
         case "PACKET":
             detail = "El motor envió un paquete multimedia no válido.";
             break;
@@ -243,63 +246,168 @@ sealed class Viewer : Form
             throw new InvalidDataException("Paquete USB no válido.");
         return Cable.Exact(pipe, length);
     }
+    // Audio packets may arrive before the first HEVC image. A slow or unavailable
+    // Windows audio endpoint must never block the reader or end the USB session.
+    internal sealed class AudioQueue : IDisposable
+    {
+        readonly System.Collections.Concurrent.BlockingCollection<byte[]> packets =
+            new System.Collections.Concurrent.BlockingCollection<byte[]>(6);
+        readonly Task player;
+        public AudioQueue(Action<byte[]> play, Action<Exception> failed, Action cleanup)
+        {
+            player = Task.Factory.StartNew(
+                () =>
+                {
+                    try
+                    {
+                        foreach (var packet in packets.GetConsumingEnumerable())
+                        {
+                            if (packets.IsAddingCompleted)
+                                break;
+                            try
+                            {
+                                play(packet);
+                            }
+                            catch (Exception ex)
+                            {
+                                failed(ex);
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            cleanup();
+                        }
+                        catch (Exception ex)
+                        {
+                            failed(ex);
+                        }
+                    }
+                },
+                System.Threading.CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        public void Push(byte[] data)
+        {
+            if (packets.TryAdd(data))
+                return;
+            byte[] old;
+            packets.TryTake(out old);
+            packets.TryAdd(data);
+        }
+        public void Dispose()
+        {
+            packets.CompleteAdding();
+            player.ContinueWith(t => packets.Dispose(), TaskScheduler.Default);
+        }
+    }
+
+    AudioQueue StartAudio()
+    {
+        IntPtr audio = IntPtr.Zero;
+        PcmOutput output = null;
+        var pcm = new byte[8192];
+        var timer = Stopwatch.StartNew();
+        long nextTry = 0;
+        return new AudioQueue(
+            data =>
+            {
+                if (muted || closing || timer.ElapsedMilliseconds < nextTry)
+                    return;
+                if (audio == IntPtr.Zero)
+                    audio = media_open(1);
+                if (audio == IntPtr.Zero)
+                    throw new InvalidOperationException();
+                int w, h;
+                int result = media_decode(audio, data, data.Length, out w, out h);
+                if (result < 0)
+                {
+                    sound = "Audio AAC no válido";
+                    return;
+                }
+                if (result == 0)
+                    return;
+                int bytes = media_pcm(audio, pcm, pcm.Length);
+                if (bytes <= 0 || bytes > pcm.Length)
+                {
+                    sound = "Formato de audio no admitido";
+                    return;
+                }
+                if (output == null)
+                    output = new PcmOutput(60);
+                output.Write(pcm, bytes);
+                sound = "Audio del PC";
+            },
+            ex =>
+            {
+                nextTry = timer.ElapsedMilliseconds + 3000;
+                sound = "Audio en espera · " + ex.GetType().Name;
+                var previous = output;
+                output = null;
+                try
+                {
+                    previous?.Dispose();
+                }
+                catch (Exception)
+                {
+                }
+            },
+            () =>
+            {
+                try
+                {
+                    output?.Dispose();
+                }
+                finally
+                {
+                    if (audio != IntPtr.Zero)
+                        media_close(audio);
+                }
+            });
+    }
+
     void ReadStream()
     {
-        IntPtr video = IntPtr.Zero, audio = IntPtr.Zero;
-        PcmOutput output = null;
-        bool failedAudio = false;
+        IntPtr video = IntPtr.Zero;
+        AudioQueue playback = null;
+        string operation = "HEVC";
         try
         {
             video = media_open(0);
-            audio = media_open(1);
             if (video == IntPtr.Zero)
             {
                 Report("No se pudo iniciar el decodificador HEVC incluido.");
                 return;
             }
+            operation = "PIPE";
             var pipe = worker.StandardOutput.BaseStream;
+            try
+            {
+                playback = StartAudio();
+            }
+            catch (Exception ex)
+            {
+                sound = "Audio no disponible · " + ex.GetType().Name;
+            }
             int failures = 0;
             while (!closing)
             {
+                operation = "PIPE";
                 bool isAudio;
                 byte[] data = Packet(pipe, out isAudio);
-                int w, h;
                 if (isAudio)
                 {
-                    if (muted || failedAudio)
-                        continue;
-                    if (audio == IntPtr.Zero || media_decode(audio, data, data.Length, out w, out h) <= 0)
-                    {
-                        sound = "Error de audio";
-                        continue;
-                    }
-                    byte[] pcm = new byte[8192];
-                    int bytes = media_pcm(audio, pcm, pcm.Length);
-                    if (bytes <= 0)
-                    {
-                        sound = "Formato de audio no admitido";
-                        continue;
-                    }
-                    Array.Resize(ref pcm, bytes);
-                    try
-                    {
-                        if (output == null)
-                            output = new PcmOutput(60);
-                        output.Write(pcm);
-                        sound = "Audio del PC";
-                    }
-                    catch (IOException)
-                    {
-                        failedAudio = true;
-                        sound = "Revisa la salida de audio";
-                    }
+                    if (!muted)
+                        playback?.Push(data);
                     continue;
                 }
-                stage = "VIDEO";
+                operation = "HEVC";
+                int w, h;
                 int result = media_decode(video, data, data.Length, out w, out h);
                 if (result < 0)
                 {
-                    if (++failures == 1)
+                    if (++failures % 30 == 1)
                         Send("refresh");
                     if (failures == 30)
                         Report("No se pudo decodificar el vídeo HEVC. Vuelve a conectar el iPhone.");
@@ -308,6 +416,7 @@ sealed class Viewer : Form
                 if (result == 0)
                     continue;
                 failures = 0;
+                operation = "BITMAP";
                 if (w <= 0 || h <= 0 || w > 8192 || h > 8192)
                     throw new InvalidDataException();
                 lock (sync)
@@ -357,17 +466,18 @@ sealed class Viewer : Form
             else if (ex is DllNotFoundException || ex is EntryPointNotFoundException)
                 code = "DLL";
             else
-                code = ex is InvalidDataException ? "PACKET" : "VIDEO";
+                code = operation == "PIPE" ? (ex is InvalidDataException ? "PACKET" : "PIPE") : "VIDEO";
             sound = "Sesión detenida";
-            Report(Explain(code, stage));
+            string detail = (code == "VIDEO" || code == "PIPE" || code == "DLL" || code == "PACKET")
+                                ? "\n" + operation + " · " + ex.GetType().Name + " · " + ex.HResult.ToString("X8")
+                                : "";
+            Report(Explain(code, stage) + detail);
         }
         finally
         {
-            output?.Dispose();
+            playback?.Dispose();
             if (video != IntPtr.Zero)
                 media_close(video);
-            if (audio != IntPtr.Zero)
-                media_close(audio);
             Send("stop");
         }
     }

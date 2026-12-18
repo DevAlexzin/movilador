@@ -5,7 +5,7 @@ OutFile "AlexMobile-Setup.exe"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\DevAlexzin\AlexMobile"
 SetCompressor /SOLID lzma
-BrandingText "DevAlexzin · Alex Mobile 1.5.1"
+BrandingText "DevAlexzin · Alex Mobile 1.5.2"
 InstallColors FFFFFF 191A21
 InstProgressFlags smooth colored
 ShowInstDetails show
@@ -32,7 +32,7 @@ Section
  CreateShortcut "$DESKTOP\Alex Mobile.lnk" "$INSTDIR\AlexMobile.exe"
  CreateShortcut "$SMPROGRAMS\Alex Mobile.lnk" "$INSTDIR\AlexMobile.exe"
  WriteRegStr HKCU "${KEY}" "DisplayName" "Alex Mobile"
- WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.5.1"
+ WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.5.2"
  WriteRegStr HKCU "${KEY}" "Publisher" "DevAlexzin"
  WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\AlexMobile.exe"
  WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'
@@ -45,9 +45,9 @@ Section "Uninstall"
  Delete "$INSTDIR\GPL-3.0.txt"
  Delete "$INSTDIR\LGPL-2.1.txt"
  Delete "$INSTDIR\AVISOS.txt"
- Delete "$LOCALAPPDATA\DevAlexzin\AlexMobile\usb-1.5.1\AlexUSB.exe"
- Delete "$LOCALAPPDATA\DevAlexzin\AlexMobile\usb-1.5.1\AlexMedia.dll"
- RMDir "$LOCALAPPDATA\DevAlexzin\AlexMobile\usb-1.5.1"
+ Delete "$LOCALAPPDATA\DevAlexzin\AlexMobile\usb-1.5.2\AlexUSB.exe"
+ Delete "$LOCALAPPDATA\DevAlexzin\AlexMobile\usb-1.5.2\AlexMedia.dll"
+ RMDir "$LOCALAPPDATA\DevAlexzin\AlexMobile\usb-1.5.2"
  Delete "$INSTDIR\Desinstalar.exe"
  RMDir "$INSTDIR"
  DeleteRegKey HKCU "${KEY}"

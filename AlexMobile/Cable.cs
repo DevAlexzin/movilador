@@ -219,15 +219,17 @@ sealed class PcmOutput : IDisposable
             Marshal.FreeHGlobal(p);
         }
     }
-    public void Write(byte[] data)
+    public void Write(byte[] data) { Write(data,data.Length); }
+    public void Write(byte[] data, int count)
     {
+        if(count<=0 || count>data.Length || count%4!=0) throw new InvalidDataException("PCM estéreo no válido.");
         Collect();
         if (queued >= limit)
             return;
-        var p = Marshal.AllocHGlobal(size + data.Length);
-        var h = new Header { data = IntPtr.Add(p, size), length = (uint)data.Length };
+        var p = Marshal.AllocHGlobal(size + count);
+        var h = new Header { data = IntPtr.Add(p, size), length = (uint)count };
         Marshal.StructureToPtr(h, p, false);
-        Marshal.Copy(data, 0, h.data, data.Length);
+        Marshal.Copy(data, 0, h.data, count);
         if (waveOutPrepareHeader(dev, p, size) != 0 || waveOutWrite(dev, p, size) != 0)
         {
             waveOutUnprepareHeader(dev, p, size);
@@ -235,7 +237,7 @@ sealed class PcmOutput : IDisposable
             throw new IOException("Error reproduciendo PCM.");
         }
         buffers.Enqueue(p);
-        queued += data.Length;
+        queued += count;
     }
     public void Dispose()
     {

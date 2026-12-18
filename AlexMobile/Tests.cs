@@ -70,6 +70,26 @@ class Tests
             Check(Viewer.Explain("DEV","SESSION").Contains("desactivado"),"diagnóstico de modo desarrollador");
             Check(Viewer.Explain("BUSY","DISPLAY").Contains("9022"),"diagnóstico de pantalla ocupada");
             Check(!Viewer.Explain("datos privados","USB").Contains("privados"),"sin datos brutos del dispositivo");
+            using (var failed = new System.Threading.ManualResetEventSlim())
+            using (var recovered = new System.Threading.ManualResetEventSlim())
+            using (var released = new System.Threading.ManualResetEventSlim())
+            {
+                using (var queue = new Viewer.AudioQueue(chunk =>
+                {
+                    if (chunk[0] == 0) throw new InvalidOperationException();
+                    recovered.Set();
+                }, ex => failed.Set(), () => released.Set()))
+                {
+                    queue.Push(new byte[] { 0 });
+                    Check(failed.Wait(3000), "fallo de salida de audio aislado");
+                    bool isSound;
+                    var sample = Viewer.Packet(new MemoryStream(new byte[]{1,1,0,0,0,42}),out isSound);
+                    Check(!isSound && sample[0] == 42, "vídeo después de un fallo de audio");
+                    queue.Push(new byte[] { 1 });
+                    Check(recovered.Wait(3000), "el audio puede volver tras un error");
+                }
+                Check(released.Wait(3000), "cierre de la cola de audio");
+            }
             bool audio;
             Check(Viewer.Packet(new MemoryStream(new byte[]{2,1,0,0,0,123}),out audio)[0]==123 && audio,"separación de audio");
             try { Viewer.Packet(new MemoryStream(new byte[]{1,0,0,0,2}),out audio); throw new Exception(); }

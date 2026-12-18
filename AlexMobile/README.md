@@ -1,4 +1,4 @@
-# Alex Mobile 1.5.1 · DevAlexzin
+# Alex Mobile 1.5.2 · DevAlexzin
 
 Aplicación independiente para ver y controlar un Android desde Windows 10 u 11 con .NET Framework 4.8. Usa [scrcpy 5.1 de Genymobile](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) y ADB. El [motor USB incluido](native/README.md) para iOS 27 combina un visor de Alex Mobile, bibliotecas de iPhone Link y FFmpeg. Entre las alternativas se incluye [iMirror preview 1](https://github.com/phh235/iphone-mirror-windows/releases/tag/v0.1.0-preview.1), aplicación externa para Windows x64.
 
@@ -44,10 +44,14 @@ Este modo no requiere LensLink ni WebDriverAgent. El mapeador experimental enví
 
 ### Si el visor sigue en 0 FPS
 
-La versión 1.5.1 muestra la etapa actual y reintenta la conexión inicial hasta tres veces. Si el visor se detiene, anota el código que aparece antes de cerrarlo. No hace falta enviar identificadores del teléfono.
+La versión 1.5.2 procesa el audio en un hilo independiente. Si falla la salida de sonido, el visor mantiene la imagen y reintenta el audio al recibir datos después de tres segundos. Si aparece **Audio en espera**, comprueba la salida activa de Windows.
+
+El visor muestra la etapa actual y reintenta la conexión inicial hasta tres veces. Si el visor se detiene, anota el código que aparece antes de cerrarlo. No hace falta enviar identificadores del teléfono.
 
 | Código | Qué revisar |
 | --- | --- |
+| PIPE | Falló la lectura de datos del proceso USB. Anota también el tipo y código de excepción. |
+| VIDEO | Anota el paso indicado al pie del aviso. HEVC corresponde a la decodificación y BITMAP a la preparación de la imagen. |
 | DEV | El iPhone informó que el modo desarrollador está desactivado. Actívalo, reinicia y confirma. |
 | PAIR o LOCK | Desbloquea el iPhone, abre Dispositivos Apple y confirma la confianza en tu PC. |
 | USB o LOST | Revisa que Dispositivos Apple siga mostrando un único iPhone conectado por cable. |
