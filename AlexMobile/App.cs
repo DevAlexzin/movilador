@@ -17,7 +17,7 @@ public partial class Dashboard : Form
 {
     const string Repo = "https://github.com/DevAlexzin/movilador";
     const string ArtUrl = "https://cdn.imagetourls.com/uploads/tyImg/QaMsXKgT.jpg";
-    const string VersionNumber = "1.1.0";
+    const string VersionNumber = "1.2.0";
     static readonly Color Red = Color.FromArgb(211, 29, 57);
     Color bg, card, ink, dim, field;
     readonly string settings = Path.Combine(Engine.Root, "perfiles.xml"),
@@ -52,7 +52,7 @@ public partial class Dashboard : Form
     bool busy, scanning, closed;
     Process mirror;
     Image portrait, shot;
-    readonly Timer detect = new Timer { Interval = 4000 }, keys = new Timer { Interval = 24 };
+    readonly Timer detect = new Timer { Interval = 4000 }, keys = new Timer { Interval = 8 };
     readonly bool preview;
     static Font Face(float size, bool bold = false)
     {
@@ -99,9 +99,10 @@ public partial class Dashboard : Form
         };
         FormClosing += (s, e) =>
         {
-            if (busy)
+            if (busy || airProcess != null)
             {
-                MessageBox.Show("Espera a que finalice la operación.");
+                MessageBox.Show(airProcess != null ? "Cierra UxPlay desde la bandeja de Windows antes de salir."
+                                                   : "Espera a que finalice la operación.");
                 e.Cancel = true;
                 return;
             }
@@ -501,7 +502,14 @@ public partial class Dashboard : Form
                    P.Codec = (string)v;
                    Save();
                });
-        Toggle(a, "Transmitir audio del móvil (Android 11+)", 20, 333, 610, P.Sound, v => P.Sound = v);
+        Toggle(a, "Transmitir audio del móvil (Android 11+)", 20, 333, 380, P.Sound, v => P.Sound = v);
+        Txt(a, "Búfer (ms)", 415, 333, 105, 32, 14, true);
+        Choice(a, 530, 334, 175, new object[] { 10, 20, 30, 50, 80, 100 }, P.BufferMs,
+               v =>
+               {
+                   P.BufferMs = (int)v;
+                   Save();
+               });
         Toggle(a, "Abrir en pantalla completa", 20, 375, 610, P.Full, v => P.Full = v);
         Toggle(a, "Mantener el móvil activo mientras carga", 20, 417, 610, P.Awake, v => P.Awake = v);
         Toggle(a, "Apagar la pantalla física durante la sesión", 20, 459, 650, P.ScreenOff, v => P.ScreenOff = v);
@@ -709,6 +717,13 @@ public partial class Dashboard : Form
                          : Current() == null  ? "Conectar dispositivo"
                                               : "Iniciar pantalla";
         }
+        if (airButton != null && !airButton.IsDisposed)
+        {
+            airButton.Enabled = !busy && Environment.Is64BitOperatingSystem && airProcess == null;
+            airButton.Text = airProcess != null        ? "Cerrar desde la bandeja"
+                             : Engine.AirReady(airDir) ? "Iniciar AirPlay"
+                                                       : "Instalar AirPlay";
+        }
         if (install != null && !install.IsDisposed)
         {
             install.Enabled = !busy && mirror == null;
@@ -865,7 +880,8 @@ public partial class Dashboard : Form
                                    {
                                        if (mirror == p)
                                        {
-                                           keys.Stop();
+                                           if (!armed)
+                                               keys.Stop();
                                            mirror = null;
                                            status = "Sesión finalizada";
                                            RefreshState();
@@ -899,7 +915,8 @@ public partial class Dashboard : Form
     }
     void Stop()
     {
-        keys.Stop();
+        if (!armed)
+            keys.Stop();
         var p = mirror;
         if (p == null)
             return;
@@ -922,20 +939,25 @@ public partial class Dashboard : Form
     int pending;
     void MapTick(object sender, EventArgs e)
     {
-        if (mirror == null || !P.Map || mirror.HasExited)
-            return;
+
         uint pid;
         GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-        if (pid != mirror.Id)
+        if (armed && (Owns(appleProcess, pid) || Owns(airProcess, pid)))
+        {
+            PollApple();
+            return;
+        }
+        applePressed.Clear();
+        if (!P.Map || !Owns(mirror, pid))
         {
             pressed.Clear();
             return;
         }
         foreach (var b in P.Keys)
         {
-            if (!Regex.IsMatch(b.Key, "^[A-Z0-9]$"))
+            if (b.Key != "Enter" && !Regex.IsMatch(b.Key, "^[A-Z0-9]$"))
                 continue;
-            char k = b.Key[0];
+            char k = b.Key == "Enter" ? '\r' : b.Key[0];
             if ((GetAsyncKeyState(k) & 0x8000) == 0)
             {
                 pressed.Remove(k);
@@ -964,15 +986,19 @@ public partial class Dashboard : Form
     int xPos = 50, yPos = 50;
     void Mapper()
     {
+        var model = iosMap ? prefs.Iphone : P;
         var a = Box(page, 0, 82, 772, 555);
-        Txt(a, "Selecciona un punto de la captura y asígnale una tecla.", 16, 10, 734, 35, 16, true);
+        Btn(a, "Android", 16, 10, 122, () => SwitchMap(false), !iosMap);
+        Btn(a, "iPhone · WDA", 148, 10, 155, () => SwitchMap(true), iosMap);
+        Txt(a, iosMap ? "Sesión local en 127.0.0.1 con puerto 8100" : "Selecciona un punto y asigna una tecla.", 320,
+            10, 435, 35, 14, true);
         var view =
             Add(a, new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, Image = shot, BackColor = Hex("0A0B0F") }, 16,
                 61, 464, 332);
         var point = Txt(a, "", 16, 402, 450, 32, 14, true);
         Action update = () =>
         {
-            point.Text = "X " + xPos + " %     Y " + yPos + " %     ·     " + P.Width + " × " + P.Height;
+            point.Text = "X " + xPos + " %     Y " + yPos + " %     ·     " + model.Width + " × " + model.Height;
             view.Invalidate();
         };
         Func<Rectangle> rect = () =>
@@ -997,7 +1023,7 @@ public partial class Dashboard : Form
             if (shot == null)
                 return;
             var r = rect();
-            foreach (var b in P.Keys)
+            foreach (var b in model.Keys)
             {
                 int x = r.Left + b.X * r.Width / 100, y = r.Top + b.Y * r.Height / 100;
                 e.Graphics.FillEllipse(Brushes.Black, x - 11, y - 11, 22, 22);
@@ -1010,6 +1036,19 @@ public partial class Dashboard : Form
         Btn(a, "Capturar pantalla", 16, 451, 207,
             () => Run(async () =>
                       {
+                          if (iosMap)
+                          {
+                              var image = await Wda.Capture();
+                              var previousImage = shot;
+                              view.Image = shot = image;
+                              if (previousImage != null)
+                                  previousImage.Dispose();
+                              model.Width = image.Width;
+                              model.Height = image.Height;
+                              update();
+                              Save();
+                              return;
+                          }
                           var d = Current();
                           if (d == null)
                               throw new Exception("Conecta y selecciona un dispositivo Android.");
@@ -1018,17 +1057,27 @@ public partial class Dashboard : Form
                           view.Image = shot = img;
                           if (previous != null)
                               previous.Dispose();
-                          P.Width = img.Width;
-                          P.Height = img.Height;
+                          model.Width = img.Width;
+                          model.Height = img.Height;
                           update();
                           Save();
                       }),
             true);
         Txt(a, "Repite la captura si cambias de orientación.", 16, 503, 470, 30, 13, false, true);
-        var enabled = Toggle(a, "Activar al iniciar", 501, 52, 255, P.Map, v => P.Map = v);
-        enabled.Enabled = mirror == null;
+        if (iosMap)
+        {
+            Btn(a, armed ? "Desactivar teclas" : "Activar teclas", 501, 53, 250, () => Run(Arm), armed, 36);
+        }
+        else
+        {
+            var enabled = Toggle(a, "Activar al iniciar", 501, 52, 255, model.Map, v => model.Map = v);
+            enabled.Enabled = mirror == null;
+        }
         var key = Choice(a, 501, 102, 78,
-                         "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".Select(c => (object)c.ToString()).ToArray(), "Q",
+                         "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".Select(c => (object)c.ToString())
+                             .Concat(new object[] { "Enter" })
+                             .ToArray(),
+                         "Q",
                          v =>
                          {});
         var action =
@@ -1039,7 +1088,7 @@ public partial class Dashboard : Form
             a,
             new ListBox { BackColor = field, BorderStyle = BorderStyle.None, Font = Face(13), IntegralHeight = false },
             501, 213, 250, 175);
-        list.Items.AddRange(P.Keys.ToArray());
+        list.Items.AddRange(model.Keys.ToArray());
         list.SelectedIndexChanged += (s, e) =>
         {
             var b = list.SelectedItem as Binding;
@@ -1058,17 +1107,17 @@ public partial class Dashboard : Form
                 if (shot == null)
                     throw new Exception("Captura primero la pantalla.");
                 string k = key.SelectedItem.ToString();
-                P.Keys.RemoveAll(b => b.Key == k);
-                P.Keys.Add(new Binding {
+                model.Keys.RemoveAll(b => b.Key == k);
+                model.Keys.Add(new Binding {
                     Key = k,
                     Action = action.SelectedItem.ToString(),
                     X = xPos,
                     Y = yPos,
                 });
-                P.Width = shot.Width;
-                P.Height = shot.Height;
+                model.Width = shot.Width;
+                model.Height = shot.Height;
                 list.Items.Clear();
-                list.Items.AddRange(P.Keys.ToArray());
+                list.Items.AddRange(model.Keys.ToArray());
                 Save();
                 update();
             });
@@ -1077,14 +1126,16 @@ public partial class Dashboard : Form
             {
                 if (list.SelectedIndex >= 0)
                 {
-                    P.Keys.RemoveAt(list.SelectedIndex);
+                    model.Keys.RemoveAt(list.SelectedIndex);
                     list.Items.RemoveAt(list.SelectedIndex);
                     Save();
                     update();
                 }
             });
-        Txt(a, "Con el mapeador activo solo se envían las teclas asignadas. Usa la ventana de scrcpy.", 501, 452, 250,
-            95, 13, false, true);
+        Txt(a,
+            iosMap ? "Requiere WebDriverAgent en tu iPhone. Solo actúa con iMirror o UxPlay en primer plano."
+                   : "Con el mapeador activo solo se envían las teclas asignadas. Usa la ventana de scrcpy.",
+            501, 452, 250, 95, 13, false, true);
     }
     [STAThread]
     public static void Main()

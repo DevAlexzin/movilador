@@ -57,16 +57,26 @@ class Tests
                 }
             var fast = Profile.Fast().Arguments("abc");
             Check(fast.Contains("--max-fps=120") && fast.Contains("--video-buffer=0") && fast.Contains("--print-fps") &&
-                      fast.Contains("--no-audio"),
+                      fast.Contains("--audio-buffer=20"),
                   "perfil 120");
             Check(Dashboard.ReadFps("INFO: 87 fps (+3 frames skipped)") == "87" &&
                       Dashboard.ReadFps("max-fps=120") == null,
                   "FPS medidos");
-            if (args.Length == 3)
+            if (args.Length >= 3)
             {
                 Engine.ExtractApple(args[2], tmp);
                 Check(Engine.AppleReady(Path.Combine(tmp, Engine.AppleFolder)), "iMirror x64");
             }
+            if (args.Length >= 4)
+            {
+                Engine.ExtractAir(args[3], tmp);
+                Check(Engine.AirReady(Path.Combine(tmp, Engine.AirFolder)), "AirPlay x64");
+            }
+            var air = Dashboard.AirArguments(prefs.Iphone, true);
+            Check(air.Contains("-fps 120") && air.Contains("buffer-time=50000") && air.Contains("-vsync no"),
+                  "AirPlay y audio");
+            Check(Wda.Gesture(new Binding(), new System.Drawing.Size(401, 201), 100).Contains("\"x\":200"),
+                  "WDA toque");
             Application.EnableVisualStyles();
             using (var form = new Dashboard(true))
             {

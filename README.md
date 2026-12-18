@@ -1,10 +1,10 @@
 # Alex Mobile · DevAlexzin
 
-Versión 1.1.0 para Windows. Controla Android con scrcpy o duplica un iPhone con el motor externo iMirror en Windows x64. Incluye un perfil Android de hasta 120 FPS y contador de rendimiento.
+Versión 1.2.0 para Windows. Android usa scrcpy. En Windows x64 puedes probar iPhone por USB con iMirror o por AirPlay con UxPlay para recibir audio en el PC. El mapeador de iPhone requiere WebDriverAgent externo. Los perfiles solicitan hasta 120 FPS.
 
 **[Descargar instalador de Windows](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile-Setup.exe)** · [Ejecutable portátil](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile.exe) · [Guía y pruebas](AlexMobile/README.md) · [SHA-256](AlexMobile/SHA256SUMS.txt)
 
-Versión de prueba sin firma digital. Elige **Instalar scrcpy + ADB** para Android o **iPhone → Instalar iMirror**. Se necesita Internet para descargar el motor elegido. La frecuencia real y la latencia dependen del equipo.
+Versión de prueba sin firma digital. Elige **Instalar scrcpy + ADB** para Android o **iPhone → Instalar iMirror / Instalar AirPlay**. Se necesita Internet para descargar el motor elegido. La frecuencia real y la latencia dependen del equipo.
 
 ![Inicio de Alex Mobile en el entorno de pruebas](AlexMobile/preview.png)
 

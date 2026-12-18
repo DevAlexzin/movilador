@@ -38,6 +38,7 @@ public class Binding
 public class Profile
 {
     public string Name = "Predeterminado", Codec = "h264";
+    public int BufferMs = 50;
     public int Fps = 60, Size = 1080, Rate = 8, Gain = 100, Width, Height;
     public bool Sound = true, Full, Awake = true, ScreenOff, Keyboard, Mouse, Map;
     public List<Binding> Keys = new List<Binding>();
@@ -54,7 +55,8 @@ public class Profile
     }
     public static Profile Fast()
     {
-        return new Profile { Name = "USB · 120 FPS", Fps = 120, Size = 1280, Rate = 12, Sound = false, Full = true };
+        return new Profile { Name = "USB · 120 FPS", Fps = 120,    Size = 1280, Rate = 12,
+                             BufferMs = 20,          Sound = true, Full = true };
     }
     public string Arguments(string id)
     {
@@ -62,7 +64,8 @@ public class Profile
             throw new ArgumentException("Dispositivo o códec no válido.");
         return "--serial=" + id + " --window-title=Alex-Mobile --print-fps --video-buffer=0 --max-fps=" + Fps +
                " --max-size=" + Size + " --video-bit-rate=" + Rate + "M --video-codec=" + Codec +
-               (Sound ? "" : " --no-audio") + (Full ? " --fullscreen" : "") + (Awake ? " --stay-awake" : "") +
+               (Sound ? " --audio-buffer=" + Math.Max(10, Math.Min(200, BufferMs)) : " --no-audio") +
+               (Full ? " --fullscreen" : "") + (Awake ? " --stay-awake" : "") +
                (ScreenOff ? " --turn-screen-off" : "") +
                (Map        ? " --keyboard=disabled"
                 : Keyboard ? " --keyboard=uhid"
@@ -75,6 +78,8 @@ public class Preferences
     public List<Profile> Profiles = new List<Profile>();
     public int Index;
     public bool Light, X86;
+    public Profile Iphone = new Profile { Name = "iPhone", Fps = 120, Size = 1280 };
+    public bool AutoGpu = true;
     public static Preferences Load(string path)
     {
         if (!File.Exists(path))
@@ -188,6 +193,19 @@ public static class Engine
         ExtractPackage(zip, root, "258e66df2c3202652b3e633bc46ded7fbb6a5556ea8b51bbe190e8f029a91533", "iMirror",
                        AppleFolder, AppleReady);
     }
+    public const string AirFolder = "UxPlay-2.0.0.1736";
+    public const string AirUrl =
+        "https://github.com/leapbtw/uxplay-windows/releases/download/2.0.0.1736/uxplay-windows.zip";
+    public static bool AirReady(string path)
+    {
+        return new[] { "uxplay-windows.exe", "mDNSResponder.exe", "lib/gstreamer-1.0/libgstwasapi2.dll" }.All(
+            f => File.Exists(Path.Combine(path, f)));
+    }
+    public static void ExtractAir(string zip, string root)
+    {
+        ExtractPackage(zip, root, "9d3a51c15fc9db857351195e7eb7bbb21700d9ae25d936a54bcf8536b62cca18", "", AirFolder,
+                       AirReady);
+    }
     static void ExtractPackage(string zip, string root, string expected, string source, string target,
                                Func<string, bool> ready)
     {
@@ -198,7 +216,7 @@ public static class Engine
         try
         {
             ZipFile.ExtractToDirectory(zip, tmp);
-            string src = Path.Combine(tmp, source), dst = Path.Combine(root, target);
+            string src = source == "" ? tmp : Path.Combine(tmp, source), dst = Path.Combine(root, target);
             if (!ready(src))
                 throw new InvalidDataException("El paquete está incompleto.");
             if (Directory.Exists(dst))
@@ -207,10 +225,11 @@ public static class Engine
         }
         finally
         {
-            Directory.Delete(tmp, true);
+            if (Directory.Exists(tmp))
+                Directory.Delete(tmp, true);
         }
     }
-    public static async Task Install(bool x86, Action<int> report, bool apple = false)
+    public static async Task Install(bool x86, Action<int> report, bool apple = false, bool air = false)
     {
         string zip = Path.Combine(Root, Guid.NewGuid().ToString("N") + ".zip");
         try
@@ -219,14 +238,17 @@ public static class Engine
             {
                 client.DownloadProgressChanged += (s, e) => report(e.ProgressPercentage);
                 await client.DownloadFileTaskAsync(
-                    new Uri(apple ? AppleUrl
-                                  : "https://github.com/Genymobile/scrcpy/releases/download/v5.1/" + Folder(x86) +
-                                        ".zip"),
+                    new Uri(air     ? AirUrl
+                            : apple ? AppleUrl
+                                    : "https://github.com/Genymobile/scrcpy/releases/download/v5.1/" + Folder(x86) +
+                                          ".zip"),
                     zip);
             }
             await Task.Run(() =>
                            {
-                               if (apple)
+                               if (air)
+                                   ExtractAir(zip, Root);
+                               else if (apple)
                                    ExtractApple(zip, Root);
                                else
                                    Extract(zip, Root, x86);

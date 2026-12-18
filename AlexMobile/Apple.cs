@@ -31,38 +31,56 @@ public partial class Dashboard
     {
         if (!Environment.Is64BitOperatingSystem)
             return "Se requiere Windows x64";
+        if (airProcess != null)
+            return "Alex-Mobile   ·   PIN de AirPlay   " + airPin;
         if (appleProcess != null)
             return "iMirror abierto · Comprueba la imagen";
         return Engine.AppleReady(appleDir) ? "Motor instalado · Windows x64" : "Motor opcional · Windows x64";
     }
     void ApplePage()
     {
-        var hero = Box(page, 0, 82, 772, 199);
-        hero.Paint += HeroPaint;
-        Txt(hero, "I M I R R O R    /    V E R S I Ó N   D E   P R U E B A", 25, 18, 480, 24, 12, true).ForeColor =
-            Hex("FFC4CD");
-        Txt(hero, "Duplicar iPhone", 23, 47, 460, 48, 32, true).ForeColor = System.Drawing.Color.White;
-        Txt(hero, "Conexión USB automática o AirPlay desde iMirror.", 25, 95, 485, 30, 15).ForeColor = Hex("F8DFE4");
-        appleButton = Btn(hero, "Instalar iMirror", 25, 140, 191, () => Run(AppleAction), true, 42);
-        Btn(hero, "Apple Devices", 232, 140, 160, () => Open("https://support.apple.com/es-es/118290"), false, 42);
-        var a = Box(page, 0, 297, 772, 191);
-        Txt(a, "Conexión por cable", 20, 12, 450, 32, 19, true);
+        var a = Box(page, 0, 82, 772, 175);
+        Txt(a, "Modo USB   ·   iMirror", 20, 10, 480, 33, 19, true);
         Txt(a,
-            "1    Instala Apple Devices en Windows y conecta el iPhone con un cable de datos.\n2    Desbloquéalo y " +
-                "pulsa Confiar si reconoces este PC.\n3    Abre iMirror. Si no aparece la imagen, elige Settings → " +
-                "Connection → USB,\n      selecciona tu teléfono y pulsa Connect.",
-            20, 45, 725, 94, 15, false, true);
-        progress = Add(a, new ProgressBar { Minimum = 0, Maximum = 100, Value = Engine.AppleReady(appleDir) ? 100 : 0 },
-                       20, 153, 505, 12);
-        Btn(a, "Guía de iMirror", 550, 140, 202,
-            () => Open("https://github.com/phh235/iphone-mirror-windows/blob/main/docs/USER_GUIDE.md"));
-        var b = Box(page, 0, 504, 772, 133);
-        Txt(b, "Control Bluetooth opcional", 20, 9, 680, 30, 18, true);
+            "Desbloquea el iPhone y acepta Confiar en este PC. Usa el audio del teléfono.\nEn iMirror elige Settings " +
+                "→ Connection → USB y pulsa Connect.",
+            20, 45, 730, 55, 14, false, true);
+        appleButton = Btn(a, "Instalar iMirror", 20, 106, 202, () => Run(AppleAction), true);
+        Btn(a, "Apple Devices", 236, 106, 160, () => Open("https://support.apple.com/es-es/118290"));
+        Btn(a, "Mapeador de iPhone", 410, 106, 228, () => SwitchMap(true));
+        progress = Add(a, new ProgressBar(), 20, 155, 725, 8);
+        var b = Box(page, 0, 272, 772, 365);
+        Txt(b, "Modo AirPlay   ·   Vídeo y audio en Windows", 20, 10, 720, 36, 19, true);
         Txt(b,
-            "Activa Control en iMirror y enlaza el PC en Ajustes → Accesibilidad → Tocar → AssistiveTouch.\nRequiere " +
-                "Bluetooth compatible. Sin audio en esta versión. La ventana de iMirror gestiona\nla conexión y el " +
-                "cierre. Los perfiles y el mapeador de Android no se aplican al iPhone.",
-            20, 39, 730, 88, 14, false, true);
+            "Misma red privada → Centro de control → Duplicar pantalla → Alex-Mobile.\nConsulta el PIN arriba a la " +
+            "derecha. Cierra UxPlay desde la bandeja para cambiar ajustes.",
+            20, 46, 733, 55, 14, false, true);
+        var p = prefs.Iphone;
+        Option(b, 20, 104, "Límite solicitado (FPS)", new[] { 30, 60, 90, 120 }, p.Fps, v => p.Fps = v);
+        Option(b, 394, 104, "Búfer de audio (ms)", new[] { 10, 20, 30, 50, 80, 100 }, p.BufferMs, v => p.BufferMs = v);
+        Toggle(b, "Habilitar audio en el PC", 20, 186, 350, p.Sound, v => p.Sound = v);
+        Toggle(b, "Aceleración automática (GPU / CPU)", 394, 186, 365, prefs.AutoGpu, v => prefs.AutoGpu = v);
+        Txt(b, "El iPhone decide los FPS reales. Si el audio se corta, sube el búfer a 50 ms o más.", 20, 223, 730, 36,
+            14, false, true);
+        airButton = Btn(b, "Instalar AirPlay", 20, 272, 236, () => Run(AirAction), true);
+        Btn(b, "Perfil de 120 FPS", 270, 272, 202,
+            () =>
+            {
+                if (!busy && airProcess == null)
+                {
+                    p.Fps = 120;
+                    p.BufferMs = 20;
+                    p.Sound = true;
+                    prefs.AutoGpu = true;
+                    Save();
+                    Build();
+                }
+                else
+                    MessageBox.Show("Cierra UxPlay y espera a que termine la operación.");
+            });
+        Btn(b, "Guía de conexión", 487, 272, 220, () => Open(Repo + "/tree/main/AlexMobile"));
+        Txt(b, "Prueba para Windows x64 · Los cambios se aplican al próximo inicio del motor.", 20, 318, 735, 32, 13,
+            false, true);
     }
     async Task AppleAction()
     {
@@ -98,7 +116,10 @@ public partial class Dashboard
         process.Exited += (s, e) => Post(() =>
                                          {
                                              if (process == appleProcess)
+                                             {
                                                  appleProcess = null;
+                                                 Disarm();
+                                             }
                                              if (process.ExitCode != 0)
                                                  Log("iMirror terminó con código " + process.ExitCode);
                                              process.Dispose();
