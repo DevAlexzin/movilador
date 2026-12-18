@@ -95,6 +95,17 @@ class Tests
                 var point=new System.Drawing.Point(200,300);
                 Check(Viewer.Marker(Viewer.Hid(point,rect,turn),rect,turn)==point,"posición de tecla tras giro "+turn);
             }
+            Check(Viewer.OutputSize(1920, 1080, false) == new System.Drawing.Size(1280, 720) &&
+                  Viewer.OutputSize(1170, 2532, false) == new System.Drawing.Size(591, 1280) &&
+                  Viewer.OutputSize(640, 360, false) == new System.Drawing.Size(640, 360) &&
+                  Viewer.OutputSize(1920, 1080, true) == new System.Drawing.Size(1920, 1080),
+                  "720p horizontal y vertical sin ampliar vídeo");
+            var area = new System.Drawing.Rectangle(20, 40, 1000, 500);
+            var center = new System.Drawing.Point(300, 300);
+            Check(Viewer.StickPoint(center, 0, -1, area) == new System.Drawing.Point(300, 265) &&
+                  Viewer.StickPoint(center, 1, -1, area) == new System.Drawing.Point(325, 275) &&
+                  Viewer.StickPoint(area.Location, -1, -1, area) == area.Location,
+                  "WASD diagonal y límites del vídeo");
             bool audio;
             Check(Viewer.Packet(new MemoryStream(new byte[]{2,1,0,0,0,123}),out audio)[0]==123 && audio,"separación de audio");
             try { Viewer.Packet(new MemoryStream(new byte[]{1,0,0,0,2}),out audio); throw new Exception(); }
@@ -204,6 +215,21 @@ class Tests
             Check(Wda.Gesture(new Binding(), new System.Drawing.Size(401, 201), 100).Contains("\"x\":200"),
                   "WDA toque");
             Application.EnableVisualStyles();
+            using (var viewer = new Viewer(false))
+            {
+                viewer.Show();
+                Application.DoEvents();
+                var bounds = viewer.Bounds;
+                viewer.ToggleFullscreen();
+                Application.DoEvents();
+                Check(viewer.FormBorderStyle == FormBorderStyle.None &&
+                      viewer.Bounds == Screen.FromControl(viewer).Bounds, "visor USB sin bordes en pantalla completa");
+                viewer.ToggleFullscreen();
+                Application.DoEvents();
+                Check(viewer.FormBorderStyle == FormBorderStyle.Sizable && viewer.Bounds == bounds,
+                      "restaurar ventana del visor");
+                viewer.Close();
+            }
             using (var form = new Dashboard(true))
             {
                 form.Show();

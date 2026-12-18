@@ -1,6 +1,7 @@
 // Alex Mobile, FFmpeg adapter. LGPL-2.1-or-later
 #include <libavcodec/avcodec.h>
 #include <libswscale/swscale.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/mem.h>
 #include <string.h>
 #ifdef _WIN32
@@ -12,18 +13,28 @@
 typedef struct {
     AVCodecContext *decoder;
     AVFrame *frame;
+    AVFrame *download;
     struct SwsContext *scale;
 } Decoder;
 
 API void media_close(Decoder *s) {
     if (!s) return;
     sws_freeContext(s->scale);
+    av_frame_free(&s->download);
     av_frame_free(&s->frame);
     avcodec_free_context(&s->decoder);
     av_free(s);
 }
 
-API Decoder *media_open(int audio) {
+static enum AVPixelFormat video_format(AVCodecContext *d, const enum AVPixelFormat *formats) {
+    for (const enum AVPixelFormat *f = formats; *f != AV_PIX_FMT_NONE; ++f)
+        if (*f == AV_PIX_FMT_D3D11) return *f;
+    return avcodec_default_get_format(d, formats);
+}
+
+// Mode 0: CPU video, 1: audio, 2: automatic video.
+API Decoder *media_open(int mode) {
+    int audio = mode == 1;
     const AVCodec *codec = avcodec_find_decoder(audio ? AV_CODEC_ID_AAC : AV_CODEC_ID_HEVC);
     Decoder *s = av_mallocz(sizeof(*s));
     if (!s || !codec) goto fail;
@@ -44,6 +55,12 @@ API Decoder *media_open(int audio) {
         d->flags |= AV_CODEC_FLAG_LOW_DELAY;
         d->thread_count = 4;
         d->thread_type = FF_THREAD_SLICE;
+        if (mode == 2) {
+            s->download = av_frame_alloc();
+            if (s->download && av_hwdevice_ctx_create(&d->hw_device_ctx, AV_HWDEVICE_TYPE_D3D11VA,
+                                                     NULL, NULL, 0) == 0)
+                d->get_format = video_format;
+        }
     }
     if (avcodec_open2(d, codec, NULL) == 0) return s;
 fail:
@@ -67,15 +84,25 @@ API int media_decode(Decoder *s, const uint8_t *bytes, int len, int *width, int 
     return 1;
 }
 
+API int media_video_gpu(Decoder *s) {
+    return s && s->frame->format == AV_PIX_FMT_D3D11;
+}
+
 API int media_pixels(Decoder *s, uint8_t *pixels, int stride, int w, int h) {
+    if (!s || !pixels || w <= 0 || h <= 0 || stride < w * 4) return 0;
     AVFrame *f=s->frame;
-    if (!pixels || w!=f->width || h!=f->height || w<=0 || h<=0 || stride<w*4) return 0;
-    s->scale=sws_getCachedContext(s->scale,w,h,f->format,w,h,AV_PIX_FMT_BGRA,
+    if (w > f->width || h > f->height) return 0;
+    if (media_video_gpu(s)) {
+        av_frame_unref(s->download);
+        if (av_hwframe_transfer_data(s->download, f, 0) < 0) return 0;
+        f = s->download;
+    }
+    s->scale=sws_getCachedContext(s->scale,f->width,f->height,f->format,w,h,AV_PIX_FMT_BGRA,
                                    SWS_FAST_BILINEAR,NULL,NULL,NULL);
     uint8_t *planes[4]={pixels,NULL,NULL,NULL};
     int strides[4]={stride,0,0,0};
     return s->scale && sws_scale(s->scale,(const uint8_t *const*)f->data,f->linesize,
-                                0,h,planes,strides)==h;
+                                0,f->height,planes,strides)==h;
 }
 
 API int media_pcm(Decoder *s, int16_t *pcm, int capacity) {

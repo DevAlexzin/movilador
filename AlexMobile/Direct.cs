@@ -13,7 +13,7 @@ namespace AlexMobile
 {
 internal static class Direct
 {
-    public static readonly string DirectoryPath = Path.Combine(Engine.Root, "usb-1.5.4");
+    public static readonly string DirectoryPath = Path.Combine(Engine.Root, "usb-1.5.5");
     static readonly string[] components = { "AlexUSB.exe", "AlexMedia.dll" };
     public static string ProgramPath(string dir)
     {

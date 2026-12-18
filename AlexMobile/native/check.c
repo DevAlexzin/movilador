@@ -7,20 +7,27 @@
 #include <stdio.h>
 
 int main(int argc, char **argv) {
-    Decoder *a=media_open(1), *v=media_open(0);
-    assert(a && v && argc>=2);
+    Decoder *a=media_open(1);
+    assert(a && argc>=2);
     static uint8_t packet[1000000];
     FILE *sample=fopen(argv[1],"rb");
     assert(sample);
     int n=fread(packet,1,sizeof packet,sample),w=0,h=0;
     fclose(sample);
-    assert(media_decode(v,packet,n,&w,&h)==1);
-    assert(w==640 && h==360);
-    uint8_t *bitmap=av_malloc(w*h*4);
-    assert(media_pixels(v,bitmap,w*4,w,h));
-    printf("HEVC %dx%d BGR %d %d %d\n",w,h,bitmap[0],bitmap[1],bitmap[2]);
-    assert(bitmap[0]<10 && bitmap[1]<10 && bitmap[2]>230);
-    av_free(bitmap);
+    for (int mode=0; mode<=2; mode+=2) {
+        Decoder *v=media_open(mode);
+        assert(v && media_decode(v,packet,n,&w,&h)==1);
+        assert(w==640 && h==360);
+        uint8_t *bitmap=av_malloc(w*h*4);
+        assert(bitmap && media_pixels(v,bitmap,w*4,w,h));
+        assert(bitmap[0]<10 && bitmap[1]<10 && bitmap[2]>230);
+        assert(media_pixels(v,bitmap,(w/2)*4,w/2,h/2));
+        assert(bitmap[0]<10 && bitmap[1]<10 && bitmap[2]>230);
+        printf("HEVC %dx%d -> %dx%d (%s) BGR %d %d %d\n",w,h,w/2,h/2,media_video_gpu(v)?"D3D11":"CPU",
+               bitmap[0],bitmap[1],bitmap[2]);
+        media_close(v);
+        av_free(bitmap);
+    }
     if(argc==3) {
         sample=fopen(argv[2],"rb");
         assert(sample);
@@ -42,5 +49,4 @@ int main(int argc, char **argv) {
 #endif
     }
     media_close(a);
-    media_close(v);
 }

@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Collections.Generic;
@@ -23,16 +24,28 @@ sealed class Viewer : Form
     [DllImport("AlexMedia.dll")]
     static extern int media_pixels(IntPtr decoder, IntPtr dst, int stride, int width, int height);
     [DllImport("AlexMedia.dll")]
+    static extern int media_video_gpu(IntPtr decoder);
+    [DllImport("AlexMedia.dll")]
     static extern int sound_play(ref IntPtr player, IntPtr decoder);
     [DllImport("AlexMedia.dll")]
     static extern void sound_close(IntPtr player);
 
     readonly object sync = new object();
+    readonly object inputLock = new object();
+    readonly Queue<string> commands = new Queue<string>();
+    string latestMove;
+    bool inputClosed;
     readonly List<int> pressed = new List<int>();
     Process worker;
-    Bitmap frame;
+    Bitmap frame, readyFrame, spareFrame;
     volatile bool closing, muted;
-    bool touching, typing, pending;
+    volatile bool nativeSize;
+    volatile string videoBackend = "HEVC";
+    bool touching, typing, repaintQueued, fullscreen;
+    Rectangle windowBounds;
+    FormWindowState windowState;
+    long lastFrame, lastRefresh;
+    static readonly Stopwatch streamClock = Stopwatch.StartNew();
     int rotation;
     Point last;
     string message = "Conectando por USB…\nDesbloquea el iPhone y confirma el modo desarrollador.\nLa primera " +
@@ -157,7 +170,9 @@ sealed class Viewer : Form
         Report(label + (attempts > 1 ? "\nIntento " + attempts + " de 3" : ""));
     }
 
-    public Viewer()
+    public Viewer() : this(true) { }
+
+    internal Viewer(bool connect)
     {
         Text = "Alex Mobile  ·  iPhone por USB";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -171,16 +186,27 @@ sealed class Viewer : Form
         KeyPreview = true;
         titleTimer.Tick += (s, e) =>
         {
-            int count = System.Threading.Interlocked.Exchange(ref images, 0);
+            int count = images;
+            images = 0;
+            long now = streamClock.ElapsedMilliseconds;
+            long last = System.Threading.Interlocked.Read(ref lastFrame);
+            bool waiting = VideoDelayed(now, last);
+            if (waiting && message == null)
+                RequestFrame();
             Text = "Alex Mobile   ·   USB   ·   " + count + " FPS   ·   " + (muted ? "Silencio" : sound) +
+                   "   ·   " + videoBackend + (nativeSize ? " nativo" : " 720p") +
                    "   |   F5 Mapear   ·   F4 " + (mapActive ? "Pausar" : "Activar") +
-                   "   ·   F6 Girar   ·   F7 Audio   ·   F8 " + (typing ? "Juego" : "Escribir") + "   ·   F9 Inicio";
+                   "   ·   F10 Calidad   ·   F11 Pantalla completa";
+            if (fullscreen || waiting)
+                Invalidate();
         };
-        Shown += (s, e) => Start();
+        CreateEditor();
+        if (connect)
+            Shown += (s, e) => Start();
         Deactivate += (s, e) => Release();
         MouseCaptureChanged += (s, e) =>
         {
-            if (!Capture)
+            if (!Capture && touching && held == Keys.None)
                 Release();
         };
         FormClosing += (s, e) =>
@@ -188,13 +214,122 @@ sealed class Viewer : Form
             Release();
             closing = true;
             titleTimer.Stop();
+            joystickTimer.Dispose();
+            titleTimer.Dispose();
             Send("stop");
             lock (sync)
             {
                 frame?.Dispose();
                 frame = null;
+                readyFrame?.Dispose();
+                readyFrame = null;
+                spareFrame?.Dispose();
+                spareFrame = null;
             }
         };
+    }
+
+    static bool VideoDelayed(long now, long last)
+    {
+        return last > 0 && now - last >= 2000;
+    }
+
+    internal void ToggleFullscreen()
+    {
+        Release();
+        if (fullscreen)
+        {
+            FormBorderStyle = FormBorderStyle.Sizable;
+            Bounds = windowBounds;
+            WindowState = windowState;
+        }
+        else
+        {
+            var screen = Screen.FromControl(this);
+            windowState = WindowState;
+            windowBounds = windowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            WindowState = FormWindowState.Normal;
+            FormBorderStyle = FormBorderStyle.None;
+            Bounds = screen.Bounds;
+        }
+        fullscreen = !fullscreen;
+        RequestFrame();
+        Invalidate();
+    }
+
+    void RequestFrame()
+    {
+        long now = streamClock.ElapsedMilliseconds;
+        long previous = System.Threading.Interlocked.Read(ref lastRefresh);
+        if ((previous == 0 || now - previous >= 1000) &&
+            System.Threading.Interlocked.CompareExchange(ref lastRefresh, Math.Max(now, 1), previous) == previous)
+            Send("refresh");
+    }
+
+    internal static Size OutputSize(int width, int height, bool native)
+    {
+        if (native)
+            return new Size(width, height);
+        double scale = Math.Min(1, Math.Min(1280.0 / Math.Max(width, height), 720.0 / Math.Min(width, height)));
+        return new Size(Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
+    }
+
+    bool PublishFrame(IntPtr video, Size size)
+    {
+        Bitmap next;
+        lock (sync)
+        {
+            next = spareFrame;
+            spareFrame = null;
+        }
+        try
+        {
+            if (next == null || next.Size != size)
+            {
+                next?.Dispose();
+                next = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppRgb);
+            }
+            var bits = next.LockBits(new Rectangle(Point.Empty, size), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+            try
+            {
+                if (media_pixels(video, bits.Scan0, bits.Stride, size.Width, size.Height) == 0)
+                    return false;
+            }
+            finally
+            {
+                next.UnlockBits(bits);
+            }
+            bool notify;
+            lock (sync)
+            {
+                if (closing)
+                    return true;
+                Bitmap previous = readyFrame;
+                readyFrame = next;
+                next = previous;
+                notify = !repaintQueued;
+                repaintQueued = true;
+            }
+            System.Threading.Interlocked.Exchange(ref lastFrame, streamClock.ElapsedMilliseconds);
+            if (notify)
+                BeginInvoke((Action)(() => { message = null; Invalidate(); }));
+            return true;
+        }
+        finally
+        {
+            if (next != null)
+            {
+                lock (sync)
+                {
+                    if (!closing && spareFrame == null)
+                    {
+                        spareFrame = next;
+                        next = null;
+                    }
+                }
+                next?.Dispose();
+            }
+        }
     }
 
     void Start()
@@ -216,6 +351,8 @@ sealed class Viewer : Form
             worker.StandardInput.AutoFlush = true;
             worker.ErrorDataReceived += (s, e) => Diagnostic(e.Data);
             worker.BeginErrorReadLine();
+            Task.Factory.StartNew(WriteCommands, System.Threading.CancellationToken.None,
+                                  TaskCreationOptions.LongRunning, TaskScheduler.Default);
             titleTimer.Start();
             Task.Run((Action)ReadStream);
         }
@@ -373,7 +510,9 @@ sealed class Viewer : Form
         string operation = "HEVC";
         try
         {
-            video = media_open(0);
+            video = media_open(2);
+            if (video == IntPtr.Zero)
+                video = media_open(0);
             if (video == IntPtr.Zero)
             {
                 Report("No se pudo iniciar el decodificador HEVC incluido.");
@@ -406,10 +545,16 @@ sealed class Viewer : Form
                 int result = media_decode(video, data, data.Length, out w, out h);
                 if (result < 0)
                 {
-                    if (++failures % 30 == 1)
-                        Send("refresh");
-                    if (failures == 30)
-                        Report("No se pudo decodificar el vídeo HEVC. Vuelve a conectar el iPhone.");
+                    RequestFrame();
+                    if (++failures >= 8)
+                    {
+                        media_close(video);
+                        video = media_open(0);
+                        if (video == IntPtr.Zero)
+                            throw new InvalidOperationException("HEVC");
+                        videoBackend = "CPU";
+                        failures = 0;
+                    }
                     continue;
                 }
                 if (result == 0)
@@ -418,35 +563,18 @@ sealed class Viewer : Form
                 operation = "BITMAP";
                 if (w <= 0 || h <= 0 || w > 8192 || h > 8192)
                     throw new InvalidDataException();
-                lock (sync)
+                bool gpu = media_video_gpu(video) != 0;
+                videoBackend = gpu ? "GPU D3D11" : "CPU";
+                if (!PublishFrame(video, OutputSize(w, h, nativeSize)))
                 {
-                    if (closing)
-                        break;
-                    if (frame == null || w != frame.Width || h != frame.Height)
-                    {
-                        frame?.Dispose();
-                        frame = new Bitmap(w, h, PixelFormat.Format32bppRgb);
-                    }
-                    var bits =
-                        frame.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-                    try
-                    {
-                        if (media_pixels(video, bits.Scan0, bits.Stride, w, h) == 0)
-                            throw new InvalidDataException();
-                    }
-                    finally
-                    {
-                        frame.UnlockBits(bits);
-                    }
-                    if (!pending)
-                    {
-                        pending = true;
-                        BeginInvoke((Action)(() =>
-                                             {
-                                                 message = null;
-                                                 Invalidate();
-                                             }));
-                    }
+                    if (!gpu)
+                        throw new InvalidDataException();
+                    media_close(video);
+                    video = media_open(0);
+                    if (video == IntPtr.Zero)
+                        throw new InvalidOperationException("HEVC");
+                    videoBackend = "CPU";
+                    RequestFrame();
                 }
             }
         }
@@ -483,31 +611,71 @@ sealed class Viewer : Form
 
     Rectangle VideoRect()
     {
-        return Dashboard.Fit(ClientSize, rotation % 2 == 0 ? frame.Size : new Size(frame.Height, frame.Width));
+        int top = editing ? editor.Height + 28 : 0;
+        var area = Dashboard.Fit(new Size(ClientSize.Width, Math.Max(1, ClientSize.Height - top)),
+                                 rotation % 2 == 0 ? frame.Size : new Size(frame.Height, frame.Width));
+        area.Offset(0, top);
+        return area;
     }
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
+        bool changedOrientation = false, newFrame = false;
         lock (sync)
         {
-            if (message != null || frame == null)
+            repaintQueued = false;
+            if (readyFrame != null)
             {
-                pending = false;
-                TextRenderer.DrawText(e.Graphics, message ?? "", Font, ClientRectangle, Color.White,
-                                      TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
-                                          TextFormatFlags.WordBreak);
-                return;
+                changedOrientation = frame != null && (frame.Width > frame.Height) !=
+                                                       (readyFrame.Width > readyFrame.Height);
+                if (spareFrame == null)
+                    spareFrame = frame;
+                else
+                    frame?.Dispose();
+                frame = readyFrame;
+                readyFrame = null;
+                newFrame = true;
             }
-            var r = VideoRect();
+        }
+        if (changedOrientation)
+        {
+            Release();
+            mapActive = false;
+            editing = editor.Visible = false;
+            dragging = Keys.None;
+            target = null;
+            quick.Clear();
+        }
+        if (message != null || frame == null)
+        {
+            TextRenderer.DrawText(e.Graphics, message ?? "", Font, ClientRectangle, Color.White,
+                                  TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter |
+                                      TextFormatFlags.WordBreak);
+            return;
+        }
+        var r = VideoRect();
+        if (newFrame)
+            images++;
+        e.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+        if (rotation == 0)
+            e.Graphics.DrawImage(frame, r);
+        else
+        {
             var corners = new[] { new Point(r.Left, r.Top), new Point(r.Right, r.Top), new Point(r.Right, r.Bottom),
                                   new Point(r.Left, r.Bottom) };
             e.Graphics.DrawImage(frame,
                                  new[] { corners[rotation], corners[(rotation + 1) % 4], corners[(rotation + 3) % 4] });
-            if (editing)
-                DrawQuick(e.Graphics, r);
-            if (pending)
-                System.Threading.Interlocked.Increment(ref images);
-            pending = false;
+        }
+        if (editing || (mapActive && showMarkers))
+            DrawQuick(e.Graphics, r);
+        bool waiting = VideoDelayed(streamClock.ElapsedMilliseconds, System.Threading.Interlocked.Read(ref lastFrame));
+        if (fullscreen || waiting)
+        {
+            var bar = new Rectangle(0, ClientSize.Height - 30, ClientSize.Width, 30);
+            TextRenderer.DrawText(e.Graphics, (waiting ? "Esperando vídeo USB   ·   " : "") +
+                                  videoBackend + (nativeSize ? " nativo" : " 720p") +
+                                  "   ·   F5 Mapear   ·   F10 Calidad   ·   F11 / Esc Salir",
+                                  Font, bar, Color.White, BackColor, TextFormatFlags.HorizontalCenter);
         }
     }
     internal static Point Hid(Point p, Rectangle r, int turn)
@@ -522,18 +690,65 @@ sealed class Viewer : Form
         }
         return new Point(x, y);
     }
-    void Send(string command)
+    void Send(string command, bool move = false)
+    {
+        lock (inputLock)
+        {
+            if (worker == null || inputClosed)
+                return;
+            if (move)
+                latestMove = command;
+            else
+            {
+                if (latestMove != null)
+                    commands.Enqueue(latestMove);
+                latestMove = null;
+                commands.Enqueue(command);
+                inputClosed = command == "stop";
+            }
+            System.Threading.Monitor.Pulse(inputLock);
+        }
+    }
+
+    // USB input and keyframe requests share a pipe. A slow reader must not hold up WinForms.
+    void WriteCommands()
     {
         try
         {
-            if (worker != null)
-                lock (worker) worker.StandardInput.WriteLine(command);
+            while (true)
+            {
+                string command;
+                lock (inputLock)
+                {
+                    while (commands.Count == 0 && latestMove == null)
+                        System.Threading.Monitor.Wait(inputLock);
+                    if (commands.Count > 0)
+                        command = commands.Dequeue();
+                    else
+                    {
+                        command = latestMove;
+                        latestMove = null;
+                    }
+                }
+                worker.StandardInput.WriteLine(command);
+                if (command == "stop")
+                    return;
+            }
         }
         catch (IOException)
         {
         }
         catch (InvalidOperationException)
         {
+        }
+        finally
+        {
+            lock (inputLock)
+            {
+                inputClosed = true;
+                commands.Clear();
+                latestMove = null;
+            }
         }
     }
     void Contact(Point p)
@@ -547,14 +762,16 @@ sealed class Viewer : Form
                 return;
             last = Hid(p, rect, rotation);
         }
+        bool move = touching;
         touching = true;
         Capture = true;
-        Send("down " + last.X + " " + last.Y);
+        Send("down " + last.X + " " + last.Y, move);
     }
     void Lift()
     {
         if (!touching)
             return;
+        joystickTimer.Stop();
         held = Keys.None;
         touching = false;
         Send("up " + last.X + " " + last.Y);
@@ -562,6 +779,9 @@ sealed class Viewer : Form
     }
     void Release()
     {
+        aimToggleDown = false;
+        movement.Clear();
+        SetAim(false);
         Lift();
         if (pressed.Count != 0)
         {
@@ -573,7 +793,7 @@ sealed class Viewer : Form
     internal const int Press = 0x8051, MoveTouch = 0x8052, LiftTouch = 0x8053;
     protected override void WndProc(ref Message m)
     {
-        if ((editing || held != Keys.None) && m.Msg >= Press && m.Msg <= LiftTouch)
+        if ((editing || aiming || held != Keys.None) && m.Msg >= Press && m.Msg <= LiftTouch)
             return;
         if (m.Msg == LiftTouch)
         {
@@ -596,28 +816,242 @@ sealed class Viewer : Form
             Pick(e);
             return;
         }
+        if (mapActive && !typing && (!aiming || cursorLocked) &&
+            e.Button == MouseButtons.Left && quick.ContainsKey(Keys.LButton))
+        {
+            StartMapped(Keys.LButton);
+            if (held == Keys.LButton)
+                Capture = true;
+            return;
+        }
+        if (cursorLocked)
+            return;
         if (held == Keys.None && e.Button == MouseButtons.Left)
             Contact(e.Location);
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
+        if (editing)
+        {
+            if (dragging != Keys.None && frame != null)
+            {
+                quick[dragging] = Hid(Inside(e.Location, VideoRect()), VideoRect(), rotation);
+                Invalidate();
+            }
+            return;
+        }
+        if (cursorLocked)
+        {
+            MoveAim(e.Location);
+            return;
+        }
         if (held == Keys.None && touching && e.Button == MouseButtons.Left)
             Contact(e.Location);
     }
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        if (editing)
+        {
+            dragging = Keys.None;
+            Capture = false;
+            return;
+        }
+        if (held == Keys.LButton && e.Button == MouseButtons.Left)
+        {
+            Lift();
+            UpdateJoystick();
+            return;
+        }
         if (held == Keys.None)
             Lift();
     }
     readonly Dictionary<Keys, Point> quick = new Dictionary<Keys, Point>();
-    bool editing, mapActive;
+    readonly HashSet<Keys> movement = new HashSet<Keys>();
+    readonly Timer joystickTimer = new Timer { Interval = 35 };
+    readonly FlowLayoutPanel editor = new FlowLayoutPanel();
+    readonly NumericUpDown horizontal = new NumericUpDown(), vertical = new NumericUpDown();
+    const Keys Joystick = Keys.F1, Aim = Keys.F2;
+    bool editing, mapActive, showMarkers, aiming, cursorLocked, joystickStarting, aimToggleDown;
     Point? target;
-    Keys held;
+    Keys held, tool, dragging;
+    PointF aimPosition;
+    string LegacyMapFile => Path.Combine(Engine.Root, "teclas-usb-" + rotation + ".txt");
     string MapFile
     {
         get {
-            return Path.Combine(Engine.Root, "teclas-usb-" + rotation + ".txt");
+            string orientation = frame != null && frame.Width > frame.Height ? "horizontal" : "vertical";
+            return Path.Combine(Engine.Root, "teclas-usb-" + orientation + "-" + rotation + ".txt");
         }
+    }
+    void CreateEditor()
+    {
+        editor.Dock = DockStyle.Top;
+        editor.AutoSize = true;
+        editor.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        editor.Padding = new Padding(6);
+        editor.BackColor = Color.FromArgb(32, 33, 42);
+        editor.ForeColor = Color.White;
+        editor.Visible = false;
+        Controls.Add(editor);
+        EditorButton("Tecla", () => SelectTool(Keys.None));
+        EditorButton("WASD", () => SelectTool(Joystick));
+        EditorButton("Cámara (C)", () => SelectTool(Aim));
+        EditorButton("Disparo (clic izq.)", () => SelectTool(Keys.LButton));
+        AddSensitivity("X", horizontal, 0.43m);
+        AddSensitivity("Y", vertical, 0.15m);
+        EditorButton("Guardar", () => QuickMode(false));
+        EditorButton("Cancelar", () => QuickMode(true));
+        joystickTimer.Tick += (s, e) =>
+        {
+            joystickTimer.Stop();
+            joystickStarting = false;
+            UpdateJoystick();
+        };
+    }
+
+    void EditorButton(string label, Action action)
+    {
+        var button = new Button { Text = label, AutoSize = true, TabStop = false };
+        button.Click += (s, e) => { action(); ActiveControl = null; Focus(); };
+        editor.Controls.Add(button);
+    }
+
+    void AddSensitivity(string label, NumericUpDown input, decimal initial)
+    {
+        editor.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(6, 9, 0, 0) });
+        input.AccessibleName = "Sensibilidad " + label;
+        input.Minimum = 0.01m;
+        input.Maximum = 5m;
+        input.DecimalPlaces = 2;
+        input.Increment = 0.01m;
+        input.Width = 58;
+        input.Value = initial;
+        editor.Controls.Add(input);
+    }
+
+    void SelectTool(Keys selected)
+    {
+        tool = selected;
+        target = null;
+        Invalidate();
+    }
+
+    static Point Inside(Point p, Rectangle area)
+    {
+        return new Point(Math.Max(area.Left, Math.Min(area.Right - 1, p.X)),
+                         Math.Max(area.Top, Math.Min(area.Bottom - 1, p.Y)));
+    }
+
+    internal static Point StickPoint(Point center, int x, int y, Rectangle area)
+    {
+        double radius = Math.Min(area.Width, area.Height) * 0.07;
+        double length = Math.Max(1, Math.Sqrt(x * x + y * y));
+        return Inside(new Point(center.X + (int)Math.Round(radius * x / length),
+                                center.Y + (int)Math.Round(radius * y / length)), area);
+    }
+
+    void SetContact(Keys owner, Point point)
+    {
+        bool move = touching && held == owner;
+        held = owner;
+        touching = true;
+        last = point;
+        Send("down " + last.X + " " + last.Y, move);
+    }
+
+    void StartMapped(Keys key)
+    {
+        if (message != null || frame == null || (touching && held != Aim && held != Joystick))
+            return;
+        Lift();
+        SetContact(key, quick[key]);
+    }
+
+    void UpdateJoystick()
+    {
+        if (!mapActive || frame == null || !quick.ContainsKey(Joystick))
+            return;
+        int x = (movement.Contains(Keys.D) ? 1 : 0) - (movement.Contains(Keys.A) ? 1 : 0);
+        int y = (movement.Contains(Keys.S) ? 1 : 0) - (movement.Contains(Keys.W) ? 1 : 0);
+        if (x == 0 && y == 0)
+        {
+            if (held == Joystick)
+                Lift();
+            return;
+        }
+        if (!touching || held == Aim)
+        {
+            Lift();
+            SetContact(Joystick, quick[Joystick]);
+            joystickStarting = true;
+            joystickTimer.Start();
+            return;
+        }
+        if (held != Joystick || joystickStarting)
+            return;
+        Rectangle area = VideoRect();
+        Point point = StickPoint(Marker(quick[Joystick], area, rotation), x, y, area);
+        SetContact(Joystick, Hid(point, area, rotation));
+    }
+
+    Point CursorCenter()
+    {
+        var area = VideoRect();
+        return new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
+    }
+
+    void LockAimCursor(bool capture)
+    {
+        if (capture == cursorLocked)
+            return;
+        cursorLocked = capture;
+        if (capture)
+        {
+            Cursor.Hide();
+            Cursor.Position = PointToScreen(CursorCenter());
+        }
+        else
+        {
+            if (held == Aim)
+                Lift();
+            Cursor.Show();
+        }
+    }
+
+    void SetAim(bool active)
+    {
+        aiming = active;
+        LockAimCursor(active);
+    }
+
+    void MoveAim(Point mouse)
+    {
+        Point center = CursorCenter();
+        if (mouse == center)
+            return;
+        Cursor.Position = PointToScreen(center);
+        if (touching && held != Aim)
+            return;
+        Rectangle area = VideoRect();
+        if (!touching)
+        {
+            aimPosition = Marker(quick[Aim], area, rotation);
+            SetContact(Aim, quick[Aim]);
+            return;
+        }
+        var next = aimPosition;
+        next.X += (mouse.X - center.X) * (float)horizontal.Value;
+        next.Y += (mouse.Y - center.Y) * (float)vertical.Value;
+        var point = Point.Round(next);
+        if (!area.Contains(point))
+        {
+            Lift();
+            return;
+        }
+        aimPosition = next;
+        Point contact = Hid(point, area, rotation);
+        if (contact != last)
+            SetContact(Aim, contact);
     }
     internal static Point Marker(Point hid, Rectangle area, int turn)
     {
@@ -633,47 +1067,70 @@ sealed class Viewer : Form
     }
     static bool CanMap(Keys k)
     {
-        return Usage(k) != 0 && k != Keys.ShiftKey && k != Keys.Back;
+        return (Usage(k) != 0 && k != Keys.ShiftKey && k != Keys.Back) ||
+               k == Joystick || k == Aim || k == Keys.LButton;
     }
     void LoadQuick()
     {
         quick.Clear();
-        if (!File.Exists(MapFile))
+        horizontal.Value = 0.43m;
+        vertical.Value = 0.15m;
+        string path = File.Exists(MapFile) ? MapFile : LegacyMapFile;
+        if (!File.Exists(path))
             return;
-        foreach (string line in File.ReadLines(MapFile))
+        foreach (string line in File.ReadLines(path))
         {
             string[] p = line.Split(',');
             int k;
             ushort x, y;
-            if (p.Length == 3 && int.TryParse(p[0], out k) && CanMap((Keys)k) && ushort.TryParse(p[1], out x) &&
-                ushort.TryParse(p[2], out y))
+            if (p.Length != 3 || !ushort.TryParse(p[1], out x) || !ushort.TryParse(p[2], out y))
+                continue;
+            if (p[0] == "sens" && x >= 1 && x <= 500 && y >= 1 && y <= 500)
+            {
+                horizontal.Value = x / 100m;
+                vertical.Value = y / 100m;
+            }
+            else if (int.TryParse(p[0], out k) && CanMap((Keys)k))
                 quick[(Keys)k] = new Point(x, y);
         }
     }
     void QuickMode(bool cancel)
     {
+        if (!editing && (frame == null || message != null))
+            return;
         Release();
         typing = false;
         try
         {
             if (editing && !cancel)
             {
-                var lines = new List<string>();
+                var lines = new List<string> { String.Format(CultureInfo.InvariantCulture, "sens,{0:0},{1:0}",
+                                                             horizontal.Value * 100, vertical.Value * 100) };
                 foreach (var kv in quick)
                     lines.Add((int)kv.Key + "," + kv.Value.X + "," + kv.Value.Y);
                 Directory.CreateDirectory(Engine.Root);
-                string temp = MapFile + ".tmp";
-                File.WriteAllLines(temp, lines);
-                if (File.Exists(MapFile))
-                    File.Replace(temp, MapFile, null);
-                else
-                    File.Move(temp, MapFile);
+                string path = MapFile;
+                string temp = path + "." + Guid.NewGuid().ToString("N");
+                try
+                {
+                    File.WriteAllLines(temp, lines);
+                    if (File.Exists(path))
+                        File.Replace(temp, path, null);
+                    else
+                        File.Move(temp, path);
+                }
+                finally
+                {
+                    File.Delete(temp);
+                }
                 mapActive = quick.Count > 0;
             }
             else
                 LoadQuick();
             editing = !editing;
-            target = null;
+            dragging = Keys.None;
+            editor.Visible = editing;
+            SelectTool(Keys.None);
             Invalidate();
         }
         catch (Exception)
@@ -683,58 +1140,77 @@ sealed class Viewer : Form
     }
     void Pick(MouseEventArgs e)
     {
-        lock (sync)
+        if (frame == null || message != null)
+            return;
+        Rectangle r = VideoRect();
+        if (!r.Contains(e.Location))
+            return;
+        Keys near = Keys.None;
+        double distance = 21 * 21;
+        foreach (var kv in quick)
         {
-            if (frame == null || message != null)
-                return;
-            Rectangle r = VideoRect();
-            if (!r.Contains(e.Location))
-                return;
-            if (e.Button == MouseButtons.Right)
+            Point p = Marker(kv.Value, r, rotation);
+            int dx = p.X - e.X, dy = p.Y - e.Y;
+            double candidate = (double)dx * dx + (double)dy * dy;
+            if (candidate < distance)
             {
-                Keys remove = Keys.None;
-                foreach (var kv in quick)
-                {
-                    Point p = Marker(kv.Value, r, rotation);
-                    if (Math.Abs(p.X - e.X) <= 19 && Math.Abs(p.Y - e.Y) <= 19)
-                    {
-                        remove = kv.Key;
-                        break;
-                    }
-                }
-                quick.Remove(remove);
+                near = kv.Key;
+                distance = candidate;
+            }
+        }
+        if (e.Button == MouseButtons.Right)
+        {
+            quick.Remove(near);
+            target = null;
+        }
+        else if (e.Button == MouseButtons.Left)
+        {
+            if (tool != Keys.None)
+            {
+                quick[tool] = Hid(e.Location, r, rotation);
+                SelectTool(Keys.None);
+            }
+            else if (near != Keys.None)
+            {
+                dragging = near;
+                Capture = true;
                 target = null;
             }
-            else if (e.Button == MouseButtons.Left)
+            else
                 target = Hid(e.Location, r, rotation);
-            Invalidate();
         }
+        Invalidate();
     }
     void DrawQuick(Graphics g, Rectangle r)
     {
         foreach (var kv in quick)
         {
             Point p = Marker(kv.Value, r, rotation);
-            var badge = new Rectangle(p.X - 19, p.Y - 19, 38, 38);
-            g.FillEllipse(Brushes.Crimson, badge);
-            g.DrawEllipse(Pens.White, badge);
-            var label = kv.Key == Keys.Space ? "Esp"
+            var badge = new Rectangle(p.X - 22, p.Y - 14, 44, 28);
+            g.FillEllipse(Brushes.AliceBlue, badge);
+            g.DrawEllipse(Pens.SteelBlue, badge);
+            var label = kv.Key == Joystick ? "WASD"
+                        : kv.Key == Aim ? "Cámara"
+                        : kv.Key == Keys.LButton ? "Clic"
+                        : kv.Key == Keys.Space ? "Esp"
                         : kv.Key == Keys.Enter
                             ? "Intro"
                             : ((int)kv.Key >= 48 && (int)kv.Key <= 57 ? ((char)kv.Key).ToString() : kv.Key.ToString());
-            TextRenderer.DrawText(g, label, Font, badge, Color.White,
+            TextRenderer.DrawText(g, label, Font, badge, Color.FromArgb(20, 30, 48),
                                   TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
+        if (!editing)
+            return;
         if (target.HasValue)
         {
             Point p = Marker(target.Value, r, rotation);
             using (var pen = new Pen(Color.Gold, 3)) g.DrawEllipse(pen, p.X - 16, p.Y - 16, 32, 32);
         }
-        var bar = new Rectangle(0, 0, ClientSize.Width, 30);
+        var bar = new Rectangle(0, editor.Height, ClientSize.Width, 28);
         using (var bg = new SolidBrush(Color.FromArgb(200, 15, 16, 22))) g.FillRectangle(bg, bar);
         TextRenderer.DrawText(g,
-                              (target.HasValue ? "Pulsa una tecla" : "Clic en el botón del juego") +
-                                  "   ·   Clic derecho borra   ·   F5 Guardar   ·   Esc Cancelar",
+                              (target.HasValue ? "Pulsa una tecla" : tool != Keys.None ? "Elige el centro del control"
+                                : "Clic para añadir · Arrastra para mover · Clic derecho para borrar"),
                               Font, bar, Color.White,
                               TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
     }
@@ -761,6 +1237,17 @@ sealed class Viewer : Form
     }
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        if (e.KeyCode == Keys.F11 || (fullscreen && !editing && e.KeyCode == Keys.Escape))
+        {
+            ToggleFullscreen();
+            return;
+        }
+        if (e.KeyCode == Keys.F10)
+        {
+            nativeSize = !nativeSize;
+            RequestFrame();
+            return;
+        }
         if (e.KeyCode == Keys.F5)
         {
             QuickMode(false);
@@ -770,7 +1257,7 @@ sealed class Viewer : Form
         {
             if (e.KeyCode == Keys.Escape)
                 QuickMode(true);
-            else if (target.HasValue && CanMap(e.KeyCode))
+            else if (target.HasValue && CanMap(e.KeyCode) && e.KeyCode != Aim && e.KeyCode != Joystick)
             {
                 quick[e.KeyCode] = target.Value;
                 target = null;
@@ -782,18 +1269,31 @@ sealed class Viewer : Form
         {
             Release();
             typing = false;
+            if (frame == null || message != null)
+                return;
             if (mapActive)
                 mapActive = false;
             else
             {
-                QuickMode(false);
-                if (editing && quick.Count > 0)
+                try
                 {
-                    editing = false;
-                    mapActive = true;
-                    Invalidate();
+                    LoadQuick();
+                    mapActive = quick.Count > 0;
+                    if (!mapActive)
+                        QuickMode(false);
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    MessageBox.Show(this, "No se pudo leer el mapa de teclas.", "Alex Mobile");
                 }
             }
+            Invalidate();
+            return;
+        }
+        if (e.KeyCode == Keys.F1)
+        {
+            showMarkers = !showMarkers;
+            Invalidate();
             return;
         }
         if (e.KeyCode == Keys.F6)
@@ -822,19 +1322,40 @@ sealed class Viewer : Form
                 Send("keys " + String.Join(" ", pressed));
             }
         }
-        else if (mapActive && !touching && message == null && !e.Control && !e.Alt && quick.ContainsKey(e.KeyCode))
+        else if (mapActive && message == null && frame != null)
         {
-            held = e.KeyCode;
-            touching = true;
-            last = quick[held];
-            Send("down " + last.X + " " + last.Y);
+            if (aiming && e.KeyCode == Keys.Menu)
+                LockAimCursor(false);
+            else if (quick.ContainsKey(Aim) && e.KeyCode == Keys.C)
+            {
+                if (!aimToggleDown)
+                    SetAim(!aiming);
+                aimToggleDown = true;
+            }
+            else if (!e.Alt && !e.Control && quick.ContainsKey(Joystick) &&
+                     (e.KeyCode == Keys.W || e.KeyCode == Keys.A || e.KeyCode == Keys.S || e.KeyCode == Keys.D))
+            {
+                if (movement.Add(e.KeyCode))
+                    UpdateJoystick();
+            }
+            else if (!e.Alt && !e.Control && quick.ContainsKey(e.KeyCode))
+                StartMapped(e.KeyCode);
         }
         base.OnKeyDown(e);
     }
     protected override void OnKeyUp(KeyEventArgs e)
     {
+        if (e.KeyCode == Keys.C)
+            aimToggleDown = false;
+        if (e.KeyCode == Keys.Menu && aiming && frame != null)
+            LockAimCursor(true);
+        if (movement.Remove(e.KeyCode))
+            UpdateJoystick();
         if (held == e.KeyCode)
+        {
             Lift();
+            UpdateJoystick();
+        }
         if (pressed.Remove(Usage(e.KeyCode)))
             Send("keys " + String.Join(" ", pressed));
         base.OnKeyUp(e);
