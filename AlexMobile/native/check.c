@@ -31,6 +31,15 @@ int main(int argc, char **argv) {
         int bytes=media_pcm(a,pcm,sizeof pcm);
         printf("PCM %d bytes\n",bytes);
         assert(bytes==1920);
+#ifdef _WIN32
+        if (getenv("ALEX_TEST_AUDIO")) {
+            void *player=NULL;
+            int rc=sound_play(&player,a);
+            printf("WinMM %d\n",rc);
+            assert(rc==0 && player);
+            sound_close(player);
+        }
+#endif
     }
     media_close(a);
     media_close(v);

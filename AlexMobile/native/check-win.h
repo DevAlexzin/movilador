@@ -8,3 +8,5 @@ int media_pixels(Decoder *,uint8_t *,int,int,int);
 int media_pcm(Decoder *,int16_t *,int);
 #define av_malloc malloc
 #define av_free free
+int sound_play(void **,Decoder *);
+void sound_close(void *);

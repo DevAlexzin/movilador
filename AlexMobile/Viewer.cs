@@ -23,7 +23,9 @@ sealed class Viewer : Form
     [DllImport("AlexMedia.dll")]
     static extern int media_pixels(IntPtr decoder, IntPtr dst, int stride, int width, int height);
     [DllImport("AlexMedia.dll")]
-    static extern int media_pcm(IntPtr decoder, [Out] byte[] pcm, int capacity);
+    static extern int sound_play(ref IntPtr player, IntPtr decoder);
+    [DllImport("AlexMedia.dll")]
+    static extern void sound_close(IntPtr player);
 
     readonly object sync = new object();
     readonly List<int> pressed = new List<int>();
@@ -306,8 +308,7 @@ sealed class Viewer : Form
     AudioQueue StartAudio()
     {
         IntPtr audio = IntPtr.Zero;
-        PcmOutput output = null;
-        var pcm = new byte[8192];
+        IntPtr output = IntPtr.Zero;
         var timer = Stopwatch.StartNew();
         long nextTry = 0;
         return new AudioQueue(
@@ -328,36 +329,33 @@ sealed class Viewer : Form
                 }
                 if (result == 0)
                     return;
-                int bytes = media_pcm(audio, pcm, pcm.Length);
-                if (bytes <= 0 || bytes > pcm.Length)
+                int status = sound_play(ref output, audio);
+                if (status < 0)
                 {
                     sound = "Formato de audio no admitido";
                     return;
                 }
-                if (output == null)
-                    output = new PcmOutput(60);
-                output.Write(pcm, bytes);
+                if (status > 0)
+                {
+                    sound = "Salida de audio · WinMM " + status;
+                    nextTry = timer.ElapsedMilliseconds + 3000;
+                    sound_close(output);
+                    output = IntPtr.Zero;
+                    return;
+                }
                 sound = "Audio del PC";
             },
             ex =>
             {
                 nextTry = timer.ElapsedMilliseconds + 3000;
                 sound = "Audio en espera · " + ex.GetType().Name;
-                var previous = output;
-                output = null;
-                try
-                {
-                    previous?.Dispose();
-                }
-                catch (Exception)
-                {
-                }
             },
             () =>
             {
                 try
                 {
-                    output?.Dispose();
+                    if (output != IntPtr.Zero)
+                        sound_close(output);
                 }
                 finally
                 {

@@ -88,3 +88,55 @@ API int media_pcm(Decoder *s, int16_t *pcm, int capacity) {
     }
     return f->nb_samples*4;
 }
+
+#ifdef _WIN32
+#include <windows.h>
+#include <mmsystem.h>
+
+// Each header and its PCM storage stay pinned until WinMM returns the buffer.
+typedef struct {
+    HWAVEOUT device;
+    WAVEHDR headers[6];
+    int16_t pcm[6][4096];
+    unsigned next;
+} Player;
+
+API void sound_close(Player *p) {
+    if (!p) return;
+    waveOutReset(p->device);
+    for (unsigned i=0; i<6; ++i)
+        if (p->headers[i].dwFlags & WHDR_PREPARED)
+            waveOutUnprepareHeader(p->device,&p->headers[i],sizeof(WAVEHDR));
+    if (waveOutClose(p->device)==MMSYSERR_NOERROR) av_free(p);
+}
+
+API int sound_play(Player **slot, Decoder *audio) {
+    if (!slot || !audio) return -1;
+    if (!*slot) {
+        WAVEFORMATEX fmt={WAVE_FORMAT_PCM,2,48000,192000,4,16,0};
+        Player *p=av_mallocz(sizeof(*p));
+        if (!p) return MMSYSERR_NOMEM;
+        MMRESULT err=waveOutOpen(&p->device,WAVE_MAPPER,&fmt,0,0,CALLBACK_NULL);
+        if (err) { av_free(p); return err; }
+        *slot=p;
+    }
+    Player *p=*slot;
+    unsigned i=p->next;
+    WAVEHDR *h=&p->headers[i];
+    if (h->dwFlags & WHDR_INQUEUE) return 0;
+    MMRESULT err;
+    if (h->dwFlags & WHDR_PREPARED) {
+        err=waveOutUnprepareHeader(p->device,h,sizeof(*h));
+        if (err) return err;
+    }
+    int length=media_pcm(audio,p->pcm[i],sizeof(p->pcm[i]));
+    if (!length) return -1;
+    memset(h,0,sizeof(*h));
+    h->lpData=(LPSTR)p->pcm[i];
+    h->dwBufferLength=length;
+    err=waveOutPrepareHeader(p->device,h,sizeof(*h));
+    if (!err) err=waveOutWrite(p->device,h,sizeof(*h));
+    if (!err) p->next=(i+1)%6;
+    return err;
+}
+#endif
