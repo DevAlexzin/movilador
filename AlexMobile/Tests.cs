@@ -236,22 +236,41 @@ class Tests
             var click = new Point(viewer.VideoRect().Left + 20, viewer.VideoRect().Top + 20);
             var last = typeof(Viewer).GetField("last", BindingFlags.Instance | BindingFlags.NonPublic);
             var center = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2);
-            ViewerEvent(viewer, "OnMouseMove", new MouseEventArgs(MouseButtons.None, 0, center.X + 3, center.Y, 0));
+            viewer.AimDelta(+3, 0);
             Check((Keys)held.GetValue(viewer) == Keys.F2 &&
                   Viewer.Marker((Point)last.GetValue(viewer), area, 0).X > center.X,
                   "el gesto de cámara empieza lejos del joystick izquierdo");
-            ViewerEvent(viewer, "OnMouseMove", new MouseEventArgs(MouseButtons.None, 0, center.X - 5000, center.Y, 0));
+            viewer.AimDelta(-5000, 0);
             Check(Viewer.Marker((Point)last.GetValue(viewer), area, 0).X > center.X &&
                   (Keys)held.GetValue(viewer) == Keys.None, "un giro rápido no cruza a WASD");
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.W));
             Point stickContact = (Point)last.GetValue(viewer);
-            ViewerEvent(viewer, "OnMouseMove", new MouseEventArgs(MouseButtons.None, 0, center.X + 8, center.Y, 0));
+            viewer.AimDelta(+8, 0);
             Check((Keys)held.GetValue(viewer) == Keys.F23 && (Point)last.GetValue(viewer) == stickContact,
-                  "mover el ratón no desvía el joystick mientras se camina");
+                  "el temblor del ratón no desvía el joystick mientras se camina");
+            viewer.AimDelta(40, 0);
+            Check((Keys)held.GetValue(viewer) == Keys.F2 &&
+                  Viewer.Marker((Point)last.GetValue(viewer), area, 0).X > center.X,
+                  "un giro intencional suelta WASD antes de tocar la cámara");
+            timer.Restart();
+            while ((Keys)held.GetValue(viewer) == Keys.F2 && timer.ElapsedMilliseconds < 500)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(10);
+            }
+            Check((Keys)held.GetValue(viewer) == Keys.F23, "reanudar WASD al terminar el giro");
             ViewerEvent(viewer, "OnKeyUp", new KeyEventArgs(Keys.W));
             ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, click.X, click.Y, 0));
             Check((Keys)held.GetValue(viewer) == Keys.LButton && (Point)last.GetValue(viewer) == Viewer.Hid(firePoint, area, 0),
                   "cursor capturado usa el disparo asignado");
+            viewer.AimDelta(55, 0);
+            var right = Viewer.Marker((Point)last.GetValue(viewer), area, 0);
+            Check((Keys)held.GetValue(viewer) == Keys.LButton && right.X > firePoint.X,
+                  "giro a la derecha con el mismo contacto de puños");
+            viewer.AimDelta(-75, 0);
+            Check((Keys)held.GetValue(viewer) == Keys.LButton &&
+                  Viewer.Marker((Point)last.GetValue(viewer), area, 0).X < firePoint.X,
+                  "invertir el giro sin soltar el ataque");
             ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, click.X, click.Y, 0));
             foreach (var pair in new[] { Tuple.Create(MouseButtons.Right, Keys.RButton),
                                          Tuple.Create(MouseButtons.Middle, Keys.MButton) })

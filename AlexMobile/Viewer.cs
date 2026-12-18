@@ -68,7 +68,7 @@ sealed class Viewer : Form, IMessageFilter
     Process worker;
     Bitmap frame, readyFrame, spareFrame;
     volatile bool closing, muted;
-    volatile int quality;
+    volatile int quality = 1;
     volatile bool useGpu;
     volatile string videoBackend = "HEVC";
     bool touching, typing, repaintQueued, fullscreen;
@@ -253,6 +253,7 @@ sealed class Viewer : Form, IMessageFilter
             Application.RemoveMessageFilter(this);
             if (cursorLocked)
             {
+                UseRelativeMouse(false);
                 cursorLocked = false;
                 Cursor.Show();
             }
@@ -758,6 +759,42 @@ sealed class Viewer : Form, IMessageFilter
         area.Offset(videoSurface.Location);
         return area;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    struct BitmapHeader
+    {
+        public int Size, Width, Height;
+        public ushort Planes, Bits;
+        public int Compression, Bytes, XResolution, YResolution, Colors, Important;
+    }
+
+    [DllImport("gdi32.dll")]
+    static extern int StretchDIBits(IntPtr dc, int x, int y, int width, int height,
+        int sx, int sy, int sw, int sh, IntPtr pixels, ref BitmapHeader header, uint usage, uint operation);
+
+    // Scale the decoder's top-down BGRX pixels directly into the buffered Windows DC.
+    bool Blit(Graphics graphics, Rectangle r)
+    {
+        if (!IsWindows || rotation != 0 || frame.PixelFormat != PixelFormat.Format32bppRgb)
+            return false;
+        int w = frame.Width, h = frame.Height;
+        var header = new BitmapHeader { Size = Marshal.SizeOf(typeof(BitmapHeader)), Width = w,
+                                        Height = -h, Planes = 1, Bits = 32 };
+        var data = frame.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.ReadOnly, frame.PixelFormat);
+        try
+        {
+            if (data.Stride != w * 4)
+                return false;
+            IntPtr dc = graphics.GetHdc();
+            try
+            {
+                return StretchDIBits(dc, r.X, r.Y, r.Width, r.Height, 0, 0, w, h,
+                                     data.Scan0, ref header, 0, 0x00CC0020) > 0;
+            }
+            finally { graphics.ReleaseHdc(dc); }
+        }
+        finally { frame.UnlockBits(data); }
+    }
+
     void PaintVideo(object sender, PaintEventArgs e)
     {
         bool changedOrientation = false, newFrame = false;
@@ -797,19 +834,22 @@ sealed class Viewer : Form, IMessageFilter
         r.Offset(-videoSurface.Left, -videoSurface.Top);
         if (newFrame)
             images++;
-        e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-        e.Graphics.InterpolationMode = quality == 0
-            ? System.Drawing.Drawing2D.InterpolationMode.Low : System.Drawing.Drawing2D.InterpolationMode.Bilinear;
-        if (rotation == 0)
-            e.Graphics.DrawImage(frame, r);
-        else
+        if (!Blit(e.Graphics, r))
         {
-            var corners = new[] { new Point(r.Left, r.Top), new Point(r.Right, r.Top), new Point(r.Right, r.Bottom),
-                                  new Point(r.Left, r.Bottom) };
-            e.Graphics.DrawImage(frame,
-                                 new[] { corners[rotation], corners[(rotation + 1) % 4], corners[(rotation + 3) % 4] });
+            e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+            e.Graphics.InterpolationMode = quality == 0
+                ? System.Drawing.Drawing2D.InterpolationMode.Low : System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+            if (rotation == 0)
+                e.Graphics.DrawImage(frame, r);
+            else
+            {
+                var corners = new[] { new Point(r.Left, r.Top), new Point(r.Right, r.Top), new Point(r.Right, r.Bottom),
+                                      new Point(r.Left, r.Bottom) };
+                e.Graphics.DrawImage(frame,
+                                     new[] { corners[rotation], corners[(rotation + 1) % 4], corners[(rotation + 3) % 4] });
+            }
+            e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
         }
-        e.Graphics.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
         if (editing || (showMarkers && quick.Count > 0))
             DrawQuick(e.Graphics, r);
         bool waiting = VideoDelayed(streamClock.ElapsedMilliseconds, System.Threading.Interlocked.Read(ref lastFrame));
@@ -921,6 +961,7 @@ sealed class Viewer : Form, IMessageFilter
             return;
         aimIdle.Stop();
         joystickTimer.Stop();
+        pendingTurn = Point.Empty;
         walkTimer.Stop();
         held = Keys.None;
         touching = false;
@@ -942,8 +983,50 @@ sealed class Viewer : Form, IMessageFilter
     }
     // Private window messages keep mapped gestures separate from physical mouse input.
     internal const int Press = 0x8051, MoveTouch = 0x8052, LiftTouch = 0x8053;
+    [StructLayout(LayoutKind.Sequential)]
+    struct MouseDevice
+    {
+        public ushort Page, Usage;
+        public uint Flags;
+        public IntPtr Window;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct MousePacket
+    {
+        public uint Type, Size;
+        public IntPtr Device, Param;
+        public ushort Flags, Padding;
+        public uint Buttons, RawButtons;
+        public int X, Y;
+        public uint Extra;
+    }
+    [DllImport("user32.dll")]
+    static extern bool RegisterRawInputDevices(ref MouseDevice device, uint count, uint size);
+    [DllImport("user32.dll")]
+    static extern uint GetRawInputData(IntPtr handle, uint command, out MousePacket data, ref uint size, uint header);
+
+    bool rawMouse;
+    void UseRelativeMouse(bool enable)
+    {
+        if (!IsWindows || (!enable && !rawMouse))
+            return;
+        var device = new MouseDevice { Page = 1, Usage = 2, Window = enable ? Handle : IntPtr.Zero,
+                                       Flags = enable ? 0u : 1u };
+        rawMouse = RegisterRawInputDevices(ref device, 1, (uint)Marshal.SizeOf(typeof(MouseDevice))) && enable;
+    }
+
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == 0x00FF && rawMouse && cursorLocked) // WM_INPUT
+        {
+            MousePacket packet;
+            uint size = (uint)Marshal.SizeOf(typeof(MousePacket));
+            if (GetRawInputData(m.LParam, 0x10000003, out packet, ref size, (uint)(8 + 2 * IntPtr.Size)) != size ||
+                packet.Type != 0 || (packet.Flags & 1) != 0)
+                UseRelativeMouse(false);
+            else if (packet.X != 0 || packet.Y != 0)
+                AimDelta(packet.X, packet.Y);
+        }
         if ((editing || aiming || held != Keys.None) && m.Msg >= Press && m.Msg <= LiftTouch)
             return;
         if (m.Msg == LiftTouch)
@@ -1207,6 +1290,8 @@ sealed class Viewer : Form, IMessageFilter
             aimIdle.Stop();
             if (held == Aim)
                 Lift();
+            if (!touching)
+                UpdateJoystick();
         };
         joystickTimer.Tick += (s, e) =>
         {
@@ -1527,6 +1612,8 @@ sealed class Viewer : Form, IMessageFilter
             return;
         Lift();
         SetContact(key, quick[key]);
+        if (key == Keys.LButton)
+            aimPosition = Marker(last, VideoRect(), rotation);
     }
 
     void UpdateJoystick()
@@ -1568,6 +1655,7 @@ sealed class Viewer : Form, IMessageFilter
             return;
         if (capture && touching && held == Keys.None)
             Lift();
+        UseRelativeMouse(capture);
         cursorLocked = capture;
         videoSurface.HidePointer = capture;
         if (capture)
@@ -1579,7 +1667,7 @@ sealed class Viewer : Form, IMessageFilter
         }
         else
         {
-            if (held == Aim)
+            if (held == Aim || held == Keys.LButton)
                 Lift();
             Cursor.Show();
             if (IsWindows && ContainsFocus && videoSurface.Bounds.Contains(PointToClient(Cursor.Position)))
@@ -1613,7 +1701,8 @@ sealed class Viewer : Form, IMessageFilter
     Point AimOrigin(Rectangle area, Rectangle zone)
     {
         Point saved = Marker(quick[Aim], area, rotation);
-        if (zone.Contains(saved))
+        var inner = Rectangle.Inflate(zone, -zone.Width / 8, -zone.Height / 8);
+        if (inner.Contains(saved))
             return saved;
         // An older profile may have its camera marker over the movement pad.
         // Use the opposite side for this session without changing the saved profile.
@@ -1628,11 +1717,43 @@ sealed class Viewer : Form, IMessageFilter
         if (mouse == center)
             return;
         Cursor.Position = PointToScreen(center);
-        if (touching && held != Aim)
+        if (!rawMouse)
+            AimDelta(mouse.X - center.X, mouse.Y - center.Y);
+    }
+
+    Point pendingTurn;
+    long turnStarted;
+
+    internal void AimDelta(int dx, int dy)
+    {
+        if (!cursorLocked || !aiming || frame == null || message != null)
+            return;
+        if (held == Joystick)
+        {
+            // Ignore hand jitter. A deliberate turn borrows the single USB contact,
+            // releasing the stick before the first camera event.
+            long now = streamClock.ElapsedMilliseconds;
+            if (pendingTurn.IsEmpty || now - turnStarted > 80)
+            {
+                pendingTurn = Point.Empty;
+                turnStarted = now;
+            }
+            pendingTurn.Offset(dx, dy);
+            if (Math.Abs(pendingTurn.X) + Math.Abs(pendingTurn.Y) < 12)
+                return;
+            dx = pendingTurn.X;
+            dy = pendingTurn.Y;
+            Lift();
+        }
+        bool attack = held == Keys.LButton;
+        if (touching && held != Aim && !attack)
             return;
 
         Rectangle area = VideoRect();
         Rectangle zone = AimArea(area);
+        // Drag the existing attack contact. Never jump across the screen to the camera marker.
+        if (attack && !zone.Contains(Marker(quick[Keys.LButton], area, rotation)))
+            zone = area;
         if (!touching)
         {
             Point origin = AimOrigin(area, zone);
@@ -1640,15 +1761,23 @@ sealed class Viewer : Form, IMessageFilter
             SetContact(Aim, Hid(origin, area, rotation));
         }
         var next = aimPosition;
-        next.X += (mouse.X - center.X) * (float)horizontal.Value;
-        next.Y += (mouse.Y - center.Y) * (float)vertical.Value;
+        float scale = Math.Max(area.Width, area.Height) / 960f;
+        next.X += dx * scale * (float)horizontal.Value;
+        next.Y += dy * scale * (float)vertical.Value;
         Point point = Inside(Point.Round(next), zone);
         Point contact = Hid(point, area, rotation);
         if (contact != last)
-            SetContact(Aim, contact);
+            SetContact(attack ? Keys.LButton : Aim, contact);
+        if (attack)
+        {
+            aimPosition = zone.Contains(Point.Round(next)) ? next : (PointF)point;
+            return;
+        }
         if (!zone.Contains(Point.Round(next)))
         {
             Lift();
+            if (movement.Count > 0)
+                aimIdle.Start();
             return;
         }
         aimPosition = next;
