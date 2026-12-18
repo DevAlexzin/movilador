@@ -1,0 +1,37 @@
+#ifdef _WIN32
+#include "check-win.h"
+#else
+#include "codec.c"
+#endif
+#include <assert.h>
+#include <stdio.h>
+
+int main(int argc, char **argv) {
+    Decoder *a=media_open(1), *v=media_open(0);
+    assert(a && v && argc>=2);
+    static uint8_t packet[1000000];
+    FILE *sample=fopen(argv[1],"rb");
+    assert(sample);
+    int n=fread(packet,1,sizeof packet,sample),w=0,h=0;
+    fclose(sample);
+    assert(media_decode(v,packet,n,&w,&h)==1);
+    assert(w==640 && h==360);
+    uint8_t *bitmap=av_malloc(w*h*4);
+    assert(media_pixels(v,bitmap,w*4,w,h));
+    printf("HEVC %dx%d BGR %d %d %d\n",w,h,bitmap[0],bitmap[1],bitmap[2]);
+    assert(bitmap[0]<10 && bitmap[1]<10 && bitmap[2]>230);
+    av_free(bitmap);
+    if(argc==3) {
+        sample=fopen(argv[2],"rb");
+        assert(sample);
+        n=fread(packet,1,sizeof packet,sample);
+        fclose(sample);
+        assert(media_decode(a,packet,n,&w,&h)==1);
+        int16_t pcm[2048];
+        int bytes=media_pcm(a,pcm,sizeof pcm);
+        printf("PCM %d bytes\n",bytes);
+        assert(bytes==1920);
+    }
+    media_close(a);
+    media_close(v);
+}

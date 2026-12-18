@@ -17,7 +17,7 @@ public partial class Dashboard : Form
 {
     const string Repo = "https://github.com/DevAlexzin/movilador";
     const string ArtUrl = "https://cdn.imagetourls.com/uploads/tyImg/QaMsXKgT.jpg";
-    const string VersionNumber = "1.4.0";
+    const string VersionNumber = "1.5.0";
     static readonly Color Red = Color.FromArgb(211, 29, 57);
     Color bg, card, ink, dim, field;
     readonly string settings = Path.Combine(Engine.Root, "perfiles.xml"),
@@ -1176,17 +1176,22 @@ public partial class Dashboard : Form
                 }
             });
         Txt(a,
-            iosMap && link != null ? "Captura el juego visible. Asigna puntos solo dentro del vídeo. Mantén el tamaño y el foco de iPhone Link."
+            iosMap && link != null ? "Captura el juego visible. Asigna puntos solo dentro del vídeo. Mantén el tamaño y el foco del visor USB."
             : iosMap ? "Requiere WebDriverAgent local (puerto 8100) y el vídeo en primer plano."
                    : "Con el mapeador activo solo se envían las teclas asignadas. Usa la ventana de scrcpy.",
             501, 452, 250, 95, 13, false, true);
     }
     [STAThread]
-    public static void Main()
+    public static void Main(string[] args)
     {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        if (args.Length==1 && args[0]=="--visor-usb")
+        {
+            Application.Run(new Viewer());
+            return;
+        }
         using (var mutex = new System.Threading.Mutex(false, "Local\\DevAlexzin.AlexMobile"))
         {
             try

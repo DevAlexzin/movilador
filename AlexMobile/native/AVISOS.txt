@@ -1,0 +1,15 @@
+Alex Mobile 1.5.0 · DevAlexzin
+
+AlexUSB.exe usa las bibliotecas de iPhone Link 5.1.0 de Kelvin Daniyar y colaboradores
+(https://github.com/kelvindaniyar/iphone-link) bajo GNU GPL v3.
+Se modificó el transporte de audio y vídeo para enviar paquetes por tuberías locales
+y se restringió la reconexión al mismo dispositivo USB. Se añadió un cliente de consola.
+
+AlexMedia.dll incluye FFmpeg 8.1.2 de los desarrolladores de FFmpeg
+(https://ffmpeg.org) bajo GNU LGPL 2.1 o posterior y un adaptador propio.
+El usuario puede modificar, recompilar, sustituir y depurar estos componentes.
+Se incluyen los textos de las licencias GPL y LGPL. Sin garantía.
+
+El código fuente correspondiente de ambas bibliotecas, las modificaciones y los
+scripts de compilación se distribuyen junto al instalador en el mismo repositorio.
+https://github.com/DevAlexzin/movilador/tree/main/AlexMobile/native

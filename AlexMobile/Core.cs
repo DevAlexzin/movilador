@@ -245,7 +245,7 @@ public static class Engine
         }
     }
     public static async Task Install(bool x86, Action<int> report, bool apple = false, bool air = false,
-                                     bool cable = false, bool direct = false)
+                                     bool cable = false)
     {
         string zip = Path.Combine(Root, Guid.NewGuid().ToString("N") + ".zip");
         try
@@ -254,8 +254,7 @@ public static class Engine
             {
                 client.DownloadProgressChanged += (s, e) => report(e.ProgressPercentage);
                 await client.DownloadFileTaskAsync(
-                    new Uri(direct ? Direct.Url
-                            : cable   ? Cable.Url
+                    new Uri(cable   ? Cable.Url
                             : air   ? AirUrl
                             : apple ? AppleUrl
                                     : "https://github.com/Genymobile/scrcpy/releases/download/v5.1/" + Folder(x86) +
@@ -264,9 +263,7 @@ public static class Engine
             }
             await Task.Run(() =>
                            {
-                               if (direct)
-                                   Direct.Extract(zip, Root);
-                               else if (cable)
+                               if (cable)
                                    ExtractCable(zip, Root);
                                else if (air)
                                    ExtractAir(zip, Root);

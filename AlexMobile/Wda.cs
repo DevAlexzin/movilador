@@ -157,7 +157,7 @@ public partial class Dashboard
             throw new Exception("Captura la pantalla y guarda una tecla.");
         if (link != null)
         {
-            if (!SameWindowSize()) throw new IOException("Captura el juego en iPhone Link con su tamaño actual.");
+            if (!SameWindowSize()) throw new IOException("Captura el juego en el visor USB con su tamaño actual.");
             iosSize = new Size(p.Width, p.Height);
             wdaWindow = link;
             armed = true;

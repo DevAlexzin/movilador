@@ -56,14 +56,21 @@ class Tests
             var stroke = Dashboard.Stroke(new Binding { Action = "Izquierda", X = 5 },
                                           new System.Drawing.Size(601, 301), 100, System.Drawing.PointF.Empty);
             Check(stroke[0].X == 30 && stroke[1].X == 0 && stroke[1].Y == 150, "gesto USB en el borde");
-            if (args.Length >= 6)
-            {
-                Direct.Extract(args[5], tmp);
-                string root = Path.Combine(tmp, Direct.Folder);
-                Check(Direct.Verified(root), "iPhone Link 5.1.0 y DLL");
-                File.AppendAllText(Path.Combine(root, "zlaac.dll"), "test");
-                Check(!Direct.Verified(root), "rechazo de DLL alterada");
-            }
+            string root=Path.Combine(tmp,"usb");
+            Direct.Prepare(root);
+            Check(Direct.Verified(root),"motor sin conexión");
+            File.AppendAllText(Path.Combine(root,"AlexMedia.dll"),"test");
+            Check(!Direct.Verified(root),"rechazo de DLL alterada");
+            Direct.Prepare(root);
+            Check(Direct.Verified(root),"reparación local");
+            var rect=new System.Drawing.Rectangle(12,22,500,750);
+            var corner=new System.Drawing.Point(12,22);
+            Check(Viewer.Hid(corner,rect,0)==System.Drawing.Point.Empty &&
+                  Viewer.Hid(corner,rect,1)==new System.Drawing.Point(0,65535),"coordenadas HID y giro");
+            bool audio;
+            Check(Viewer.Packet(new MemoryStream(new byte[]{2,1,0,0,0,123}),out audio)[0]==123 && audio,"separación de audio");
+            try { Viewer.Packet(new MemoryStream(new byte[]{1,0,0,0,2}),out audio); throw new Exception(); }
+            catch(InvalidDataException){Check(true,"límite de paquete HEVC");}
             if (args.Length >= 2)
                 foreach (bool x86 in new[] { true, false })
                 {

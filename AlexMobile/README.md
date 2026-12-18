@@ -1,10 +1,10 @@
-# Alex Mobile 1.4.0 · DevAlexzin
+# Alex Mobile 1.5.0 · DevAlexzin
 
-Aplicación independiente para ver y controlar un Android desde Windows 10 u 11 con .NET Framework 4.8. Usa [scrcpy 5.1 de Genymobile](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) y ADB. Para iPhone con iOS 27 se utiliza iPhone Link. Entre las alternativas se incluye [iMirror preview 1](https://github.com/phh235/iphone-mirror-windows/releases/tag/v0.1.0-preview.1), aplicación externa para Windows x64.
+Aplicación independiente para ver y controlar un Android desde Windows 10 u 11 con .NET Framework 4.8. Usa [scrcpy 5.1 de Genymobile](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) y ADB. El [motor USB incluido](native/README.md) para iOS 27 combina un visor de Alex Mobile, bibliotecas de iPhone Link y FFmpeg. Entre las alternativas se incluye [iMirror preview 1](https://github.com/phh235/iphone-mirror-windows/releases/tag/v0.1.0-preview.1), aplicación externa para Windows x64.
 
 ## Editor y cámara
 
-1. Con el móvil conectado y el juego en la orientación deseada, abre **Mapeador**. Elige Android o iPhone y pulsa **Capturar pantalla**. Para Android hazlo antes de iniciar scrcpy. Para iPhone abre iPhone Link o conecta WDA si utilizas otro receptor. Las capturas quedan en memoria.
+1. Con el móvil conectado y el juego en la orientación deseada, abre **Mapeador**. Elige Android o iPhone y pulsa **Capturar pantalla**. Para Android hazlo antes de iniciar scrcpy. Para iPhone abre el visor USB o conecta WDA si utilizas otro receptor. Las capturas quedan en memoria.
 2. En **Editor visual**, haz clic en la captura para crear un círculo. Arrastra para moverlo, usa la rueda para cambiar su tamaño o haz clic derecho para elegir otra tecla. **Asignar tecla** espera la siguiente tecla o botón sobre el lienzo. Para definir el centro de cámara crea un círculo provisional y pulsa **Centro de cámara**. El punto dorado muestra dónde comienza el giro. Pulsa **Guardar mapa**.
 3. En **Cámara y ratón**, aplica un ajuste al perfil activo. El editor modifica una captura estática, así que vuelve a capturar si giras el teléfono o cambias el diseño del juego.
 
@@ -33,14 +33,14 @@ El contador opcional de **Vídeo y audio** se coloca abajo a la izquierda. Mide 
 
 ### iOS 27 o posterior por USB sin apps en el teléfono
 
-1. Instala Alex Mobile y [Dispositivos Apple](https://apps.microsoft.com/detail/9np83lwlpz9k) en Windows 10 u 11 de 64 bits con soporte HEVC. Conecta un solo iPhone por USB con un cable de datos, desbloquéalo y acepta **Confiar** en tu PC.
-2. En Ajustes → Privacidad y seguridad activa **Modo desarrollador**. Reinicia y confirma si iOS lo pide. Si falta el menú, revisa la opción **iOS Developer Mode** de iPhone Link tras preparar el motor.
-3. Abre **iPhone → Preparar esta PC**. Alex Mobile consulta los dispositivos USB y solicita el modelo y la versión al servicio de Apple. La detección se actualiza cada cuatro segundos en esta página. No acredita que el modo desarrollador esté activo.
-4. Acepta la descarga de [iPhone Link 5.1.0 de Kelvin Daniyar](https://github.com/kelvindaniyar/iphone-link/releases/tag/v5.1.0) (GPL-3.0, ZIP portátil de 11 MiB). Alex Mobile comprueba el SHA-256 del paquete y verifica el EXE y las dos DLL antes de abrirlo. Es un proceso externo que incluye sincronización de portapapeles y LocalSend. Revisa sus ajustes de privacidad, usa una red de confianza y cierra el motor al terminar.
-5. Pulsa **Abrir iPhone Link**, elige USB e inicia la conexión. La preparación inicial de la imagen de desarrollo de Apple puede necesitar Internet. Selecciona **This PC (USB)** o **Di PC ini (USB)** en Audio. Alt+M cambia el silencio. Si falta el decodificador HEVC de Windows puede ser necesaria la extensión de Microsoft.
-6. Usa el ratón para tocar y arrastrar. Para jugar, abre el juego, elige la orientación definitiva y pulsa **Mapear teclas → Capturar pantalla**. Deja visible la ventana completa sin superposiciones. La captura local incluye toda el área de la ventana, incluso cualquier contenido superpuesto. Define puntos únicamente dentro del juego, guarda cada tecla y pulsa **Activar teclas**. Vuelve al vídeo. Repite la captura si giras el teléfono, cambias el tamaño o abres otra sesión.
+1. Instala Alex Mobile y [Dispositivos Apple](https://apps.microsoft.com/detail/9np83lwlpz9k) en Windows 10 u 11 de 64 bits. Cierra la ventana antigua de iPhone Link y cualquier otro receptor. Conecta un solo iPhone con un cable de datos y acepta **Confiar** en tu PC.
+2. En Ajustes → Privacidad y seguridad activa el **Modo desarrollador**. Reinicia y confirma si iOS lo pide. Mantén el iPhone desbloqueado.
+3. En Alex Mobile pulsa **iPhone → Preparar esta PC**. Alex Mobile busca el dispositivo y consulta su modelo y versión cada cuatro segundos en esta página. La detección no certifica que el modo desarrollador esté activo. El motor se extrae del propio EXE y se verifica con SHA-256. No se requiere descargar Visual C++ ni la extensión HEVC de Microsoft Store para este modo.
+4. Pulsa **Iniciar transmisión**. El visor en español abre el dispositivo por USB. La primera conexión puede necesitar Internet para preparar la imagen de desarrollo de Apple. Cierra el visor para detener la sesión.
+5. Usa el ratón para tocar y arrastrar. **F6** gira la imagen, **F7** activa o silencia el audio del PC, **F8** alterna entre juego y escritura básica y **F9** vuelve al inicio del iPhone. El contador indica cuadros dibujados por segundo, no mide la latencia.
+6. En modo juego, elige la orientación y el tamaño definitivos, abre **Mapear teclas → Capturar pantalla** y mantén visible el visor sin superposiciones. La captura local incluye todo lo que se vea encima. Define puntos dentro del juego, guarda las teclas y pulsa **Activar teclas**. Vuelve al visor. Repite la captura si giras la imagen, cambias de tamaño o inicias otra sesión.
 
-Este modo no necesita LensLink ni WDA. El mapeador intenta enviar clics y arrastres de Windows a la ventana capturada mientras está en primer plano. Los ajustes son independientes de WDA. Es experimental y de un gesto a la vez. No permite mantener un joystick mientras se dispara. Las teclas también pueden activar atajos propios del motor. Desactiva el mapa antes de salir del juego. El motor anuncia audio de 48 kHz y hasta 60 FPS. No se ha verificado en un iPhone 15 físico ni se garantiza latencia cero.
+Este modo no requiere LensLink ni WebDriverAgent. El mapeador experimental envía un gesto a la vez a la ventana capturada mientras está en primer plano. No permite mantener un joystick mientras se dispara. Desactívalo al salir del juego. El rendimiento depende de la CPU, del juego y del dispositivo. Falta validarlo con un iPhone físico. No se garantizan 60 FPS ni latencia cero.
 
 ### USB con audio mediante LensLink (experimental)
 
@@ -118,8 +118,8 @@ En Linux con Bash, Mono (mcs, WinForms, libgdiplus), NSIS 3 y sha256sum, ejecuta
 ```sh
 ./build.sh
 xvfb-run -a ./test.sh
-# Para probar también los paquetes de scrcpy, iMirror, UxPlay, FFmpeg e iPhone Link
-xvfb-run -a ./test.sh /ruta/scrcpy-win32-v5.1.zip /ruta/scrcpy-win64-v5.1.zip /ruta/iMirror-v0.1.0-windows-x64.zip /ruta/uxplay-windows.zip /ruta/ffmpeg-9.1-essentials_build.zip /ruta/iPhone-Link-Win64-Native-Rust-v5.1.0.zip
+# Para probar también los paquetes de scrcpy, iMirror, UxPlay y FFmpeg
+xvfb-run -a ./test.sh /ruta/scrcpy-win32-v5.1.zip /ruta/scrcpy-win64-v5.1.zip /ruta/iMirror-v0.1.0-windows-x64.zip /ruta/uxplay-windows.zip /ruta/ffmpeg-9.1-essentials_build.zip
 ```
 
-Las pruebas comprueban argumentos, lectura de dispositivos simulados, perfiles, gestos, rechazo de paquetes alterados y navegación. La captura se tomó con Mono. Quedan pendientes las pruebas nativas de instalación, vídeo, audio y control con Windows y un móvil físico.
+El [directorio native](native/README.md) contiene las fuentes, las licencias y las instrucciones de compilación del motor USB. Las pruebas comprueban argumentos, lectura de dispositivos simulados, perfiles, gestos, rechazo de paquetes alterados y navegación. La captura se tomó con Mono. Quedan pendientes las pruebas nativas de instalación, vídeo, audio y control con Windows y un móvil físico.

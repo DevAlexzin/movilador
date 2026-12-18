@@ -1,10 +1,10 @@
 # Alex Mobile · DevAlexzin
 
-Versión 1.4.0 para Windows. En iPhone con iOS 27 o posterior, abre **iPhone → Preparar esta PC**. Descarga iPhone Link en Windows x64 para vídeo, audio y control por USB sin instalar aplicaciones en el teléfono. Incluye un mapeador experimental de teclas. Android conserva scrcpy, el editor visual y los ajustes de cámara.
+Versión 1.5.0 para Windows. En iPhone con iOS 27 o posterior, abre **iPhone → Preparar esta PC**. El instalador incluye un visor en español, vídeo HEVC y audio AAC-ELD mediante FFmpeg para Windows x64. Pulsa **Iniciar transmisión**. No necesitas la extensión HEVC de la tienda ni aplicaciones en el iPhone. Incluye un mapeador experimental de teclas. Android conserva scrcpy, el editor visual y los ajustes de cámara.
 
 **[Descargar instalador de Windows](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile-Setup.exe)** · [Ejecutable portátil](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile.exe) · [Guía y pruebas](AlexMobile/README.md) · [SHA-256](AlexMobile/SHA256SUMS.txt)
 
-Versión de prueba sin firma digital. Necesitas Internet para preparar el motor y Dispositivos Apple para iPhone. El motor de iOS 27 admite hasta 60 FPS. La latencia y la compatibilidad con cada juego requieren pruebas en equipo físico.
+Versión de prueba sin firma digital. Necesitas Internet para preparar el motor y Dispositivos Apple para iPhone. El modo USB apunta a 60 FPS y decodifica en CPU. La latencia y la compatibilidad con cada juego requieren pruebas en equipo físico.
 
 ![Inicio de Alex Mobile en el entorno de pruebas](AlexMobile/preview.png)
 
