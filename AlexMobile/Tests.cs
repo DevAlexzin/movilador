@@ -108,7 +108,7 @@ class Tests
             Check(File.ReadAllLines(path).Contains((int)Keys.Space + "," + movedSpace.X + "," + movedSpace.Y),
                   "una segunda pulsación mueve la tecla existente");
             string sizeEntry = "size," + (int)Keys.F2 + ",150";
-            string releaseEntry = "release," + (int)Keys.Tab + ",0";
+            string releaseEntry = "releaseKey," + (int)Keys.Tab + ",0";
             Check(File.ReadAllLines(path).Contains(sizeEntry) && File.ReadAllLines(path).Contains(releaseEntry) &&
                   File.ReadAllLines(path).Contains("aimKey," + (int)Keys.G + ",0"),
                   "persistir tamaño y tecla de liberación");
@@ -177,6 +177,69 @@ class Tests
             string path = Path.Combine(Engine.Root, "visor-usb-giro-vertical.txt");
             Check(viewer.VideoRect().Width > viewer.VideoRect().Height && File.ReadAllText(path) == "3",
                   "el visor recupera la rotación guardada");
+            viewer.Close();
+        }
+    }
+
+    static void TestSpecialBindings()
+    {
+        string path = Path.Combine(Engine.Root, "teclas-usb-horizontal.txt");
+        File.WriteAllLines(path, new[] { "release,27,0", "112,10000,50000", "size,112,125" });
+        using (var viewer = new Viewer(false, new Bitmap(720, 360)))
+        {
+            viewer.Show();
+            Application.DoEvents();
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            var place = typeof(Viewer).GetMethod("PlaceControl", BindingFlags.Instance | BindingFlags.NonPublic);
+            var area = viewer.VideoRect();
+            place.Invoke(viewer, new object[] { Keys.F24, new Point(area.Left + 90, area.Top + 70) });
+            place.Invoke(viewer, new object[] { Keys.F2, new Point(area.Left + 180, area.Top + 70) });
+            var special = new[] { Keys.ControlKey, Keys.Tab, Keys.F1 };
+            for (int i = 0; i < special.Length; i++)
+            {
+                place.Invoke(viewer, new object[] { Keys.None, new Point(area.Left + 110 + i * 70, area.Top + 140) });
+                Check(FilterViewerKey(viewer, viewer, special[i]), "asignar tecla especial " + special[i]);
+                FilterViewerKey(viewer, viewer, special[i], false);
+            }
+            var buttons = new[] { MouseButtons.Right, MouseButtons.Middle };
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                var point = new Point(area.Left + 110 + i * 70, area.Top + 210);
+                place.Invoke(viewer, new object[] { Keys.None, point });
+                ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(buttons[i], 1, point.X, point.Y, 0));
+            }
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            string[] saved = File.ReadAllLines(path);
+            Check(saved.Contains("releaseKey,88,0") && saved.Contains("walkKey,16,0") &&
+                  saved.Contains("size,134,125") && saved.Any(line => line.StartsWith("135,")),
+                  "X libera el cursor, Mayús camina y el pad anterior conserva el tamaño");
+            Check(saved.Any(line => line.StartsWith("2,")) && saved.Any(line => line.StartsWith("4,")),
+                  "guardar clic derecho y central");
+            var held = typeof(Viewer).GetField("held", BindingFlags.Instance | BindingFlags.NonPublic);
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.W));
+            FilterViewerKey(viewer, viewer, Keys.ShiftKey);
+            Check((Keys)held.GetValue(viewer) == Keys.F24, "Mayús pulsa Caminar");
+            FilterViewerKey(viewer, viewer, Keys.ShiftKey, false);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            while ((Keys)held.GetValue(viewer) == Keys.F24 && timer.ElapsedMilliseconds < 500)
+            {
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(10);
+            }
+            Check((Keys)held.GetValue(viewer) == Keys.F23, "Caminar toca el botón y devuelve el control a WASD");
+            ViewerEvent(viewer, "OnKeyUp", new KeyEventArgs(Keys.W));
+            foreach (var pair in new[] { Tuple.Create(MouseButtons.Right, Keys.RButton),
+                                         Tuple.Create(MouseButtons.Middle, Keys.MButton) })
+            {
+                ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(pair.Item1, 1, area.Left + 10, area.Top + 10, 0));
+                Check((Keys)held.GetValue(viewer) == pair.Item2, "usar control con " + pair.Item1);
+                ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(pair.Item1, 1, area.Left + 10, area.Top + 10, 0));
+            }
+            var locked = typeof(Viewer).GetField("cursorLocked", BindingFlags.Instance | BindingFlags.NonPublic);
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.C));
+            Check((bool)locked.GetValue(viewer), "capturar el cursor antes de pulsar X");
+            FilterViewerKey(viewer, viewer, Keys.X);
+            Check(!(bool)locked.GetValue(viewer), "X suelta el cursor");
             viewer.Close();
         }
     }
@@ -386,6 +449,7 @@ class Tests
                   "WDA toque");
             Application.EnableVisualStyles();
             TestLiveEditor();
+            TestSpecialBindings();
             using (var viewer = new Viewer(false))
             {
                 viewer.Show();

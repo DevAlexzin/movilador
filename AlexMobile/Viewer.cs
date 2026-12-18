@@ -274,6 +274,7 @@ sealed class Viewer : Form, IMessageFilter
             closing = true;
             titleTimer.Stop();
             joystickTimer.Dispose();
+            walkTimer.Dispose();
             titleTimer.Dispose();
             Send("stop");
             lock (sync)
@@ -918,6 +919,7 @@ sealed class Viewer : Form, IMessageFilter
         if (!touching)
             return;
         joystickTimer.Stop();
+        walkTimer.Stop();
         held = Keys.None;
         touching = false;
         Send("up " + last.X + " " + last.Y);
@@ -926,6 +928,7 @@ sealed class Viewer : Form, IMessageFilter
     void Release()
     {
         aimToggleDown = false;
+        walkKeyDown = false;
         movement.Clear();
         SetAim(false);
         Lift();
@@ -957,16 +960,22 @@ sealed class Viewer : Form, IMessageFilter
     }
     protected override void OnMouseDown(MouseEventArgs e)
     {
+        Keys button = MouseKey(e.Button);
         if (editing)
         {
+            if (target.HasValue && (button == Keys.RButton || button == Keys.MButton))
+            {
+                AssignTap(button);
+                return;
+            }
             Pick(e);
             return;
         }
         if (mapActive && !typing && (!aiming || cursorLocked) &&
-            e.Button == MouseButtons.Left && quick.ContainsKey(Keys.LButton))
+            button != Keys.None && quick.ContainsKey(button))
         {
-            StartMapped(Keys.LButton);
-            if (held == Keys.LButton)
+            StartMapped(button);
+            if (held == button)
                 Capture = true;
             return;
         }
@@ -1003,19 +1012,28 @@ sealed class Viewer : Form, IMessageFilter
             Capture = false;
             return;
         }
-        if (held == Keys.LButton && e.Button == MouseButtons.Left)
+        if (held != Keys.None && held == MouseKey(e.Button))
         {
             Lift();
             UpdateJoystick();
             return;
         }
-        if (held == Keys.None)
+        if (held == Keys.None && e.Button == MouseButtons.Left)
             Lift();
+    }
+
+    static Keys MouseKey(MouseButtons button)
+    {
+        if (button == MouseButtons.Left) return Keys.LButton;
+        if (button == MouseButtons.Right) return Keys.RButton;
+        if (button == MouseButtons.Middle) return Keys.MButton;
+        return Keys.None;
     }
     readonly Dictionary<Keys, Point> quick = new Dictionary<Keys, Point>();
     readonly Dictionary<Keys, int> markerSizes = new Dictionary<Keys, int>();
     readonly HashSet<Keys> movement = new HashSet<Keys>();
     readonly Timer joystickTimer = new Timer { Interval = 35 };
+    readonly Timer walkTimer = new Timer { Interval = 55 };
     readonly FlowLayoutPanel commandsBar = new FlowLayoutPanel();
     readonly Panel editorHost = new Panel();
     readonly FlowLayoutPanel editor = new FlowLayoutPanel();
@@ -1028,19 +1046,19 @@ sealed class Viewer : Form, IMessageFilter
     readonly NumericUpDown markerSize = new NumericUpDown();
     readonly TrackBar markerSizeSlider = new TrackBar();
     readonly Button aimKeyButton = new Button(), releaseKeyButton = new Button();
-    const Keys Joystick = Keys.F1, Aim = Keys.F2;
+    const Keys Joystick = Keys.F23, Aim = Keys.F2, Walk = Keys.F24, DefaultRelease = Keys.X;
     static readonly Color PanelColor = Color.FromArgb(24, 32, 47), ControlColor = Color.FromArgb(36, 49, 70),
                           AccentColor = Color.FromArgb(113, 221, 246),
                           EditorPaper = Color.FromArgb(246, 249, 248), EditorInk = Color.FromArgb(32, 37, 41),
                           EditorWine = Color.FromArgb(104, 20, 54);
     bool editing, mapActive, showMarkers = true, aiming, cursorLocked, joystickStarting, aimToggleDown;
-    bool rotationReady;
+    bool rotationReady, walkKeyDown;
     bool syncingMarkerSize, propertiesOpen;
     enum CameraShortcut { None, Toggle, Release }
     CameraShortcut choosingShortcut;
     Point? target;
     Keys held, tool, dragging, selected, rebinding, pendingReplacement, assignmentKeyDown;
-    Keys aimKey = Keys.C, releaseKey = Keys.Escape, aimReleaseDown;
+    Keys aimKey = Keys.C, releaseKey = DefaultRelease, walkKey = Keys.ShiftKey, aimReleaseDown;
     PointF aimPosition;
     string SourceOrientation => frame != null && frame.Width > frame.Height ? "horizontal" : "vertical";
     string MapFile => Path.Combine(Engine.Root, "teclas-usb-" + SourceOrientation + ".txt");
@@ -1087,6 +1105,7 @@ sealed class Viewer : Form, IMessageFilter
         AddToolButton(tools, "✥", "WASD", Joystick);
         AddToolButton(tools, "◈", "Cámara", Aim);
         AddToolButton(tools, "⊕", "Disparo", Keys.LButton);
+        AddToolButton(tools, "↟", "Caminar", Walk);
         AddEditorLabel(editorHint, "", 60, Color.FromArgb(80, 87, 91), false);
         properties.Name = "ControlProperties";
         properties.Width = 218;
@@ -1163,7 +1182,8 @@ sealed class Viewer : Form, IMessageFilter
             int key;
             if (editing && frame != null && message == null &&
                 int.TryParse(e.Data.GetData(MappingDragFormat) as string, out key) &&
-                (key == (int)Keys.None || key == (int)Joystick || key == (int)Aim || key == (int)Keys.LButton))
+                (key == (int)Keys.None || key == (int)Joystick || key == (int)Aim || key == (int)Keys.LButton ||
+                 key == (int)Walk))
                 PlaceControl((Keys)key, PointToClient(new Point(e.X, e.Y)));
         };
         DragOver += dragOver;
@@ -1175,6 +1195,15 @@ sealed class Viewer : Form, IMessageFilter
             joystickTimer.Stop();
             joystickStarting = false;
             UpdateJoystick();
+        };
+        walkTimer.Tick += (s, e) =>
+        {
+            walkTimer.Stop();
+            if (held == Walk)
+            {
+                Lift();
+                UpdateJoystick();
+            }
         };
     }
 
@@ -1284,13 +1313,14 @@ sealed class Viewer : Form, IMessageFilter
     {
         Point point;
         bool hasSelection = quick.TryGetValue(selected, out point);
-        selection.Text = hasSelection ? ControlLabel(selected) : "Selecciona un control en el vídeo";
+        selection.Text = hasSelection ? (selected == Walk ? "Caminar · " + ControlLabel(walkKey) :
+                                         ControlLabel(selected)) : "Selecciona un control en el vídeo";
         if (hasSelection && frame != null)
         {
             var coords = Marker(point, new Rectangle(0, 0, 101, 101), rotation);
             selection.Text += "\nX " + coords.X + "%   Y " + coords.Y + "%";
         }
-        rebindButton.Visible = CanTap(selected);
+        rebindButton.Visible = CanTap(selected) || selected == Walk;
         removeButton.Visible = hasSelection;
         sizeSettings.Visible = hasSelection;
         syncingMarkerSize = true;
@@ -1341,7 +1371,7 @@ sealed class Viewer : Form, IMessageFilter
 
     void RebindSelected()
     {
-        if (CanTap(selected))
+        if (CanTap(selected) || selected == Walk)
         {
             tool = Keys.None;
             rebinding = selected;
@@ -1409,18 +1439,34 @@ sealed class Viewer : Form, IMessageFilter
         return CanToggleAimWith(key) || key == Keys.Escape || key == Keys.Menu;
     }
 
-    static bool CanToggleAimWith(Keys key) => CanTap(key) || key == Keys.Tab || key == Keys.F2 || key == Keys.F3;
+    static bool CanToggleAimWith(Keys key) =>
+        (CanTap(key) && key != Keys.RButton && key != Keys.MButton) || key == Keys.F2;
 
     static bool DirectionKey(Keys key)
     {
         return key == Keys.W || key == Keys.A || key == Keys.S || key == Keys.D;
     }
 
+    static Keys OwnModifier(Keys key)
+    {
+        if (key == Keys.ControlKey) return Keys.Control;
+        if (key == Keys.Menu) return Keys.Alt;
+        if (key == Keys.ShiftKey) return Keys.Shift;
+        return Keys.None;
+    }
+
+    Keys MappedTouch(Keys key)
+    {
+        if (quick.ContainsKey(Walk) && key == walkKey)
+            return Walk;
+        return CanTap(key) && quick.ContainsKey(key) ? key : Keys.None;
+    }
+
     void AssignShortcut(Keys key)
     {
         bool toggle = choosingShortcut == CameraShortcut.Toggle;
         if (!(toggle ? CanToggleAimWith(key) : CanReleaseWith(key)) || key == (toggle ? releaseKey : aimKey) ||
-            (key != Aim && quick.ContainsKey(key)) ||
+            (key != Aim && quick.ContainsKey(key)) || (quick.ContainsKey(Walk) && key == walkKey) ||
             (quick.ContainsKey(Joystick) && DirectionKey(key)))
         {
             UpdateEditor("Tecla reservada o ya asignada. Pulsa otra tecla.");
@@ -1571,7 +1617,11 @@ sealed class Viewer : Form, IMessageFilter
     }
     static bool CanTap(Keys k)
     {
-        return (Usage(k) != 0 && k != Keys.ShiftKey && k != Keys.Back) ||
+        return Usage(k) != 0 || k == Keys.ControlKey || k == Keys.Menu || k == Keys.Tab ||
+               k == Keys.CapsLock || k == Keys.Insert || k == Keys.Home || k == Keys.End ||
+               k == Keys.PageUp || k == Keys.PageDown || k == Keys.F1 || k == Keys.F3 ||
+               k == Keys.RButton || k == Keys.MButton || (k >= Keys.OemSemicolon && k <= Keys.Oemtilde) ||
+               (k >= Keys.OemOpenBrackets && k <= Keys.OemQuotes) || k == Keys.OemBackslash ||
                (k >= Keys.NumPad0 && k <= Keys.NumPad9) ||
                k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down;
     }
@@ -1580,13 +1630,16 @@ sealed class Viewer : Form, IMessageFilter
         quick.Clear();
         markerSizes.Clear();
         aimKey = Keys.C;
-        releaseKey = Keys.Escape;
+        releaseKey = DefaultRelease;
+        walkKey = Keys.ShiftKey;
         horizontal.Value = 0.43m;
         vertical.Value = 0.15m;
         string path = FindPreviousMap();
         if (!File.Exists(path))
             return;
-        foreach (string line in File.ReadLines(path))
+        string[] lines = File.ReadAllLines(path);
+        bool modern = Array.Exists(lines, line => line.StartsWith("releaseKey,", StringComparison.Ordinal));
+        foreach (string line in lines)
         {
             string[] p = line.Split(',');
             int k;
@@ -1599,19 +1652,24 @@ sealed class Viewer : Form, IMessageFilter
                 vertical.Value = y / 100m;
             }
             else if (p[0] == "size" && y >= 60 && y <= 200)
-                markerSizes[(Keys)x] = y;
-            else if (p[0] == "release" && CanReleaseWith((Keys)x))
+                markerSizes[!modern && x == (int)Keys.F1 ? Joystick : (Keys)x] = y;
+            else if (p[0] == "releaseKey" && CanReleaseWith((Keys)x))
                 releaseKey = (Keys)x;
+            else if (p[0] == "release" && !modern && x != (int)Keys.Escape && CanReleaseWith((Keys)x))
+                releaseKey = (Keys)x;
+            else if (p[0] == "walkKey" && CanToggleAimWith((Keys)x) && x != (int)Aim)
+                walkKey = (Keys)x;
             else if (p[0] == "aimKey" && CanToggleAimWith((Keys)x))
                 aimKey = (Keys)x;
             else if (int.TryParse(p[0], out k) && (CanTap((Keys)k) || k == (int)Joystick ||
-                                                 k == (int)Aim || k == (int)Keys.LButton))
-                quick[(Keys)k] = new Point(x, y);
+                                                 k == (int)Aim || k == (int)Keys.LButton || k == (int)Walk))
+                quick[!modern && k == (int)Keys.F1 ? Joystick : (Keys)k] = new Point(x, y);
         }
         if ((aimKey != Aim && quick.ContainsKey(aimKey)) ||
             (quick.ContainsKey(Joystick) && DirectionKey(aimKey)))
             aimKey = Keys.C;
         if (releaseKey == aimKey || (releaseKey != Aim && quick.ContainsKey(releaseKey)) ||
+            (quick.ContainsKey(Walk) && releaseKey == walkKey) ||
             (quick.ContainsKey(Joystick) && DirectionKey(releaseKey)))
             releaseKey = Keys.Escape;
     }
@@ -1659,7 +1717,8 @@ sealed class Viewer : Form, IMessageFilter
             {
                 var lines = new List<string> { String.Format(CultureInfo.InvariantCulture, "sens,{0:0},{1:0}",
                                                              horizontal.Value * 100, vertical.Value * 100),
-                                               "release," + (int)releaseKey + ",0", "aimKey," + (int)aimKey + ",0" };
+                                               "releaseKey," + (int)releaseKey + ",0", "aimKey," + (int)aimKey + ",0",
+                                               "walkKey," + (int)walkKey + ",0" };
                 foreach (var kv in quick)
                 {
                     lines.Add((int)kv.Key + "," + kv.Value.X + "," + kv.Value.Y);
@@ -1740,7 +1799,7 @@ sealed class Viewer : Form, IMessageFilter
                 propertiesOpen = true;
                 Capture = true;
                 SelectTool(Keys.None);
-                if (e.Clicks >= 2 && CanTap(near))
+                if (e.Clicks >= 2 && (CanTap(near) || near == Walk))
                 {
                     dragging = Keys.None;
                     Capture = false;
@@ -1762,8 +1821,21 @@ sealed class Viewer : Form, IMessageFilter
         var area = VideoRect();
         if (!area.Contains(location))
             return;
+        if (key == Walk && !quick.ContainsKey(Walk) &&
+            (quick.ContainsKey(walkKey) || (quick.ContainsKey(Aim) && (walkKey == aimKey || walkKey == releaseKey)) ||
+             (quick.ContainsKey(Joystick) && DirectionKey(walkKey))))
+        {
+            if (quick.ContainsKey(Keys.CapsLock) || (quick.ContainsKey(Aim) &&
+                (aimKey == Keys.CapsLock || releaseKey == Keys.CapsLock)))
+            {
+                UpdateEditor("Libera Mayús o Bloq Mayús para añadir Caminar.");
+                return;
+            }
+            walkKey = Keys.CapsLock;
+        }
         if ((key == Joystick && (quick.ContainsKey(Keys.W) || quick.ContainsKey(Keys.A) ||
                                  quick.ContainsKey(Keys.S) || quick.ContainsKey(Keys.D) ||
+                                 (quick.ContainsKey(Walk) && DirectionKey(walkKey)) ||
                                  (quick.ContainsKey(Aim) && (DirectionKey(releaseKey) || DirectionKey(aimKey))))) ||
             (key == Aim && ((aimKey != Aim && quick.ContainsKey(aimKey)) ||
                             (releaseKey != Aim && quick.ContainsKey(releaseKey)) ||
@@ -1791,7 +1863,25 @@ sealed class Viewer : Form, IMessageFilter
         if (!CanTap(key))
         {
             pendingReplacement = Keys.None;
-            UpdateEditor("Elige una letra, un número, Espacio, Intro o una flecha.");
+            UpdateEditor("Prueba Mayús, Ctrl, Tab, una flecha o el clic derecho o central.");
+            return;
+        }
+        if (rebinding == Walk)
+        {
+            if (!CanToggleAimWith(key) || quick.ContainsKey(key) ||
+                (quick.ContainsKey(Aim) && (key == aimKey || key == releaseKey)) ||
+                (quick.ContainsKey(Joystick) && DirectionKey(key)))
+            {
+                UpdateEditor("Esa tecla no está disponible para Caminar.");
+                return;
+            }
+            walkKey = key;
+            SelectTool(Keys.None);
+            return;
+        }
+        if (quick.ContainsKey(Walk) && key == walkKey)
+        {
+            UpdateEditor("Esa tecla está asignada a Caminar.");
             return;
         }
         if ((quick.ContainsKey(Aim) && (key == aimKey || key == releaseKey)) ||
@@ -1834,7 +1924,14 @@ sealed class Viewer : Form, IMessageFilter
     {
         if (key == Joystick) return "WASD";
         if (key == Aim) return "Cámara";
+        if (key == Walk) return "Caminar";
         if (key == Keys.LButton) return "Disparo";
+        if (key == Keys.RButton) return "Clic der.";
+        if (key == Keys.MButton) return "Clic medio";
+        if (key == Keys.ShiftKey) return "Mayús";
+        if (key == Keys.ControlKey) return "Ctrl";
+        if (key == Keys.Menu) return "Alt";
+        if (key == Keys.CapsLock) return "Bloq Mayús";
         if (key == Keys.Space) return "Esp";
         if (key == Keys.Enter) return "Intro";
         if (key == Keys.Left) return "←";
@@ -1852,7 +1949,9 @@ sealed class Viewer : Form, IMessageFilter
 
     int MarkerRadius(Keys key)
     {
-        int size = key == Joystick ? 34 : key == Aim || key == Keys.LButton ? 23 : 17;
+        int size = key == Joystick || key == Keys.RButton || key == Keys.MButton ? 36 :
+                   key == Walk || key == Keys.ShiftKey || key == Keys.ControlKey || key == Keys.CapsLock ? 29 :
+                   key == Aim || key == Keys.LButton ? 23 : 17;
         return (size * MarkerScale(key) + 50) / 100;
     }
 
@@ -1907,7 +2006,7 @@ sealed class Viewer : Form, IMessageFilter
                 g.DrawLine(edge, p.X + radius - 4, p.Y, p.X + radius + 4, p.Y);
             }
             else
-                DrawMarkerKey(g, Font, ControlLabel(kv.Key), p, radius, fill, edge);
+                DrawMarkerKey(g, Font, ControlLabel(kv.Key == Walk ? walkKey : kv.Key), p, radius, fill, edge);
         }
         Point selectedPoint;
         if (editing && quick.TryGetValue(selected, out selectedPoint))
@@ -1985,7 +2084,7 @@ sealed class Viewer : Form, IMessageFilter
         }
         if (editing && (target.HasValue || choosingShortcut != CameraShortcut.None))
         {
-            if (!down || (key != Keys.Menu && (modifiers & (Keys.Control | Keys.Alt)) != 0) ||
+            if (!down || ((modifiers & ~OwnModifier(key) & (Keys.Control | Keys.Alt)) != 0) ||
                 key == Keys.F5 || key == Keys.F6 || key == Keys.F10 || key == Keys.F11 || key == Keys.F12)
                 return false;
             assignmentKeyDown = key;
@@ -1993,10 +2092,13 @@ sealed class Viewer : Form, IMessageFilter
             return true;
         }
 
+        Keys otherModifiers = modifiers & ~OwnModifier(key);
         bool cameraKey = !editing && !typing && mapActive && quick.ContainsKey(Aim) &&
-                         ((key == aimKey && (!down || modifiers == Keys.None)) || key == aimReleaseDown ||
+                         ((key == aimKey && (!down || otherModifiers == Keys.None)) || key == aimReleaseDown ||
                           (aiming && (key == releaseKey || key == Keys.Escape || key == Keys.Menu)));
-        if (!cameraKey)
+        bool mapped = !editing && !typing && mapActive && MappedTouch(key) != Keys.None &&
+                      (!down || (otherModifiers & (Keys.Control | Keys.Alt)) == 0);
+        if (!cameraKey && !mapped)
             return false;
         var args = new KeyEventArgs(key | modifiers);
         if (down)
@@ -2061,7 +2163,7 @@ sealed class Viewer : Form, IMessageFilter
                 else
                     QuickMode(true);
             }
-            else if (!e.Control && !e.Alt)
+            else if (((e.Modifiers & ~OwnModifier(e.KeyCode)) & (Keys.Control | Keys.Alt)) == 0)
                 AssignTap(e.KeyCode);
             return;
         }
@@ -2090,7 +2192,8 @@ sealed class Viewer : Form, IMessageFilter
             videoSurface.Invalidate();
             return;
         }
-        if (e.KeyCode == Keys.F1)
+        if (e.KeyCode == Keys.F1 && (!mapActive || (!quick.ContainsKey(Keys.F1) &&
+            (!quick.ContainsKey(Aim) || aimKey != Keys.F1) && (!quick.ContainsKey(Walk) || walkKey != Keys.F1))))
         {
             ToggleMarkers();
             return;
@@ -2115,9 +2218,10 @@ sealed class Viewer : Form, IMessageFilter
         }
         else if (mapActive && message == null && frame != null)
         {
-            if (aiming && e.KeyCode == Keys.Menu)
+            var mapped = MappedTouch(e.KeyCode);
+            if (aiming && e.KeyCode == Keys.Menu && mapped == Keys.None)
                 LockAimCursor(false);
-            else if (quick.ContainsKey(Aim) && e.KeyCode == aimKey && e.Modifiers == Keys.None)
+            else if (quick.ContainsKey(Aim) && e.KeyCode == aimKey && (e.Modifiers & ~OwnModifier(e.KeyCode)) == Keys.None)
             {
                 if (!aimToggleDown)
                     SetAim(!aiming);
@@ -2129,8 +2233,21 @@ sealed class Viewer : Form, IMessageFilter
                 if (movement.Add(e.KeyCode))
                     UpdateJoystick();
             }
-            else if (!e.Alt && !e.Control && quick.ContainsKey(e.KeyCode))
-                StartMapped(e.KeyCode);
+            else if (mapped != Keys.None && ((e.Modifiers & ~OwnModifier(e.KeyCode)) & (Keys.Control | Keys.Alt)) == 0)
+            {
+                if (mapped == Walk)
+                {
+                    if (!walkKeyDown)
+                    {
+                        walkKeyDown = true;
+                        StartMapped(Walk);
+                        if (held == Walk)
+                            walkTimer.Start();
+                    }
+                }
+                else
+                    StartMapped(mapped);
+            }
         }
         base.OnKeyDown(e);
     }
@@ -2144,6 +2261,8 @@ sealed class Viewer : Form, IMessageFilter
             LockAimCursor(true);
         if (movement.Remove(e.KeyCode))
             UpdateJoystick();
+        if (e.KeyCode == walkKey)
+            walkKeyDown = false;
         if (held == e.KeyCode)
         {
             Lift();
