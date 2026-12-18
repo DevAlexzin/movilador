@@ -2,13 +2,66 @@
 use iphone_link_apple::{mirror, physical_stream::{self,PhysicalHidCommand as Hid},usbmux};
 use std::{io::{self,BufRead,Write},time::Duration,thread};
 
+// HID dispatch waits for the device. Keep draining stdin during that wait so
+// a fast mouse cannot build up a trail of stale positions in the Windows pipe.
+#[derive(Default)]
+struct InputQueue {
+    lines: std::collections::VecDeque<String>,
+    closed: bool,
+}
+impl InputQueue {
+    fn push(&mut self, line:String) {
+        if line.starts_with("move ") && self.lines.back().is_some_and(|v| v.starts_with("move ")) {
+            self.lines.pop_back();
+        }
+        self.lines.push_back(line);
+    }
+}
+fn input_loop() {
+    use std::sync::{Arc,Condvar,Mutex};
+    let shared=Arc::new((Mutex::new(InputQueue::default()),Condvar::new()));
+    let writer=shared.clone();
+    thread::spawn(move||{
+        let (lock,ready)=&*writer;
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            if line=="stop"{break}
+            let mut q=lock.lock().unwrap();
+            while q.lines.len()>=64 { q=ready.wait(q).unwrap(); }
+            q.push(line);
+            ready.notify_one();
+        }
+        lock.lock().unwrap().closed=true;
+        ready.notify_one();
+    });
+    let (lock,ready)=&*shared;
+    loop {
+        let mut q=lock.lock().unwrap();
+        while q.lines.is_empty() && !q.closed { q=ready.wait(q).unwrap(); }
+        let Some(line)=q.lines.pop_front() else {break};
+        ready.notify_one();
+        drop(q);
+        command(&line);
+    }
+}
+
+#[test]
+fn preserve_contact_boundaries() {
+    let mut q=InputQueue::default();
+    q.push("down 1 1".into());
+    for i in 0..1000 {q.push(format!("move {i} 2"));}
+    q.push("up 999 2".into());
+    q.push("down 3 4".into());
+    q.push("move 8 9".into());
+    assert_eq!(q.lines,["down 1 1","move 999 2","up 999 2","down 3 4","move 8 9"]);
+}
+
 fn command(line:&str) {
     let mut fields=line.split_whitespace();
     let cmd=match fields.next() {
-        Some(v @ ("down"|"up")) => {
+        Some(v @ ("down"|"move"|"up")) => {
             let mut number=|| fields.next()?.parse::<u16>().ok();
             let (Some(x),Some(y))=(number(),number()) else { return };
-            Hid::Touch {contact:v=="down",x,y}
+            Hid::Touch {contact:v!="up",x,y}
         },
         // Keep the initial center and drag together, even with a busy HID queue.
         Some("stick") => {
@@ -69,10 +122,7 @@ fn main(){
         let _=closed.send(());
     });
     thread::spawn(move||{
-        for line in io::stdin().lock().lines().map_while(Result::ok) {
-            if line=="stop"{break}
-            command(&line);
-        }
+        input_loop();
         let _=quit.send(());
     });
     physical_stream::set_active_session_device_identity(&phone.serial_udid,None,None,None);

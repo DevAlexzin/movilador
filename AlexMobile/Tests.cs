@@ -42,7 +42,8 @@ class Tests
             var rotate = commands.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Girar"));
             Check(rotate.Visible && viewer.VideoRect().Height > viewer.VideoRect().Width, "giro visible en el visor");
 
-            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
+            commands.Controls.OfType<Button>().Single(b => b.Text == "Sensibilidad").PerformClick();
+            Application.DoEvents();
             Rectangle portrait = viewer.VideoRect();
             Check(editor.Visible && portrait.Right <= editorHost.Left && portrait.Top >= commands.Bottom,
                   "panel lateral fuera del vídeo");
@@ -84,9 +85,14 @@ class Tests
             var dragData = new DataObject("AlexMobile.USB.Control", ((int)Keys.F2).ToString());
             ViewerEvent(viewer, "OnDragDrop", new DragEventArgs(dragData, 0, aim.X, aim.Y, DragDropEffects.Copy,
                                                                 DragDropEffects.Copy));
-            Check(properties.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<NumericUpDown>())
+            Check(editor.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<NumericUpDown>())
                         .Count(input => input.Visible && input.AccessibleName.StartsWith("Sensibilidad")) == 2,
-                  "arrastrar cámara abre sus opciones");
+                  "sensibilidad visible en el editor lateral");
+            var gains = editor.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<TrackBar>()).ToArray();
+            Check(gains.Length == 2 && gains.All(t => t.Visible && t.Bottom <= t.Parent.Height),
+                  "ambos deslizadores caben en el panel");
+            gains[0].Value = 85;
+            gains[1].Value = 54;
             var slider = properties.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<TrackBar>()).Single();
             slider.Value = 150;
             var releaseButton = properties.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Mostrar / ocultar"));
@@ -101,6 +107,7 @@ class Tests
             FilterViewerKey(viewer, surface, Keys.G, false);
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
             string path = Path.Combine(Engine.Root, "teclas-usb-vertical.txt");
+            Check(File.ReadAllLines(path).Contains("sens,85,54"), "persistir ajustes independientes X e Y");
             Point stored = Viewer.Hid(moved, landscape, 1);
             Check(!editor.Visible && File.ReadAllLines(path).Contains((int)Keys.E + "," + stored.X + "," + stored.Y),
                   "arrastrar, reasignar y guardar tras girar");
@@ -243,7 +250,14 @@ class Tests
                   "el gesto de cámara empieza lejos del joystick izquierdo");
             viewer.AimDelta(-50000, 0);
             Check(Viewer.Marker((Point)last.GetValue(viewer), area, 0).X > center.X &&
-                  (Keys)held.GetValue(viewer) == Keys.None, "un giro rápido no cruza a WASD");
+                  (Keys)held.GetValue(viewer) == Keys.F2, "un giro rápido sigue activo sin cruzar a WASD");
+            var edge = (Point)last.GetValue(viewer);
+            viewer.AimDelta(-24, 0);
+            Check((Point)last.GetValue(viewer) != edge, "giro continuo después de alcanzar el borde");
+            viewer.AimDelta(1, 0);
+            var micro = (Point)last.GetValue(viewer);
+            viewer.AimDelta(1, 0);
+            Check((Point)last.GetValue(viewer) != micro, "movimiento subpíxel sin esperar otro fotograma");
             var worker = typeof(Viewer).GetField("worker", BindingFlags.Instance | BindingFlags.NonPublic);
             var queue = (System.Collections.Generic.LinkedList<string>)typeof(Viewer)
                 .GetField("commands", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(viewer);
@@ -256,8 +270,8 @@ class Tests
                 viewer.AimDelta(400, 0);
                 Check((Keys)held.GetValue(viewer) == Keys.F23 && (Point)last.GetValue(viewer) == stickContact,
                       "el ratón no cancela WASD");
-                Check(queue.Single() == "stick 10000 50000 " + stickContact.X + " " + stickContact.Y,
-                      "W envía el centro y el destino en un único comando USB");
+                Check(queue.Count == 2 && queue.First.Value.StartsWith("up ") && queue.Last.Value == "stick 10000 50000 " + stickContact.X + " " + stickContact.Y,
+                      "W suelta la cámara y envía centro y destino en un comando USB");
                 Check(FilterViewerKey(viewer, viewer, Keys.D) && ((Point)last.GetValue(viewer)).X > stickContact.X &&
                       ((Point)last.GetValue(viewer)).Y < 50000, "W+D en diagonal");
                 FilterViewerKey(viewer, viewer, Keys.D, false);

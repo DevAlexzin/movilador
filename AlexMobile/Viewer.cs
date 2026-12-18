@@ -213,11 +213,15 @@ sealed class Viewer : Form, IMessageFilter
         BackColor = Color.FromArgb(13, 14, 18);
         Font = new Font("Segoe UI", 11);
         KeyPreview = true;
+        long previousSample = streamClock.ElapsedMilliseconds;
+        Shown += (s, e) => previousSample = streamClock.ElapsedMilliseconds;
         titleTimer.Tick += (s, e) =>
         {
             int count = images;
             images = 0;
             long now = streamClock.ElapsedMilliseconds;
+            count = (int)Math.Round(count * 1000.0 / Math.Max(1, now - previousSample));
+            previousSample = now;
             long last = System.Threading.Interlocked.Read(ref lastFrame);
             bool waiting = VideoDelayed(now, last);
             if (waiting && message == null)
@@ -319,6 +323,7 @@ sealed class Viewer : Form, IMessageFilter
             Bounds = screen.Bounds;
         }
         fullscreen = !fullscreen;
+        Refresh();
         RequestFrame();
         videoSurface.Invalidate();
     }
@@ -390,6 +395,9 @@ sealed class Viewer : Form, IMessageFilter
         Bitmap next;
         lock (sync)
         {
+            // Leave time for the editor's child windows to repaint during a live stream.
+            if (editing && decodedAt - readyAt < 33)
+                return true;
             // Let the UI use the frame that is already ready. If it's getting old,
             // replace it with the latest decoded frame rather than queuing more work.
             if (readyFrame != null && readyFrame.Size == size && decodedAt - readyAt < 20)
@@ -862,7 +870,7 @@ sealed class Viewer : Form, IMessageFilter
                                   Font, bar, Color.White, BackColor, TextFormatFlags.HorizontalCenter);
         }
     }
-    internal static Point Hid(Point p, Rectangle r, int turn)
+    internal static Point Hid(PointF p, Rectangle r, int turn)
     {
         int x = (int)Math.Round(65535.0 * (p.X - r.X) / Math.Max(1, r.Width - 1));
         int y = (int)Math.Round(65535.0 * (p.Y - r.Y) / Math.Max(1, r.Height - 1));
@@ -952,7 +960,7 @@ sealed class Viewer : Form, IMessageFilter
         bool move = touching;
         touching = true;
         Capture = true;
-        Send("down " + last.X + " " + last.Y, move);
+        Send((move ? "move " : "down ") + last.X + " " + last.Y, move);
     }
     void Lift()
     {
@@ -1123,7 +1131,8 @@ sealed class Viewer : Form, IMessageFilter
     readonly Dictionary<Keys, Point> quick = new Dictionary<Keys, Point>();
     readonly Dictionary<Keys, int> markerSizes = new Dictionary<Keys, int>();
     readonly HashSet<Keys> movement = new HashSet<Keys>();
-    readonly Timer aimIdle = new Timer { Interval = 95 };
+    long lastAimAt;
+    readonly Timer aimIdle = new Timer { Interval = 32 };
     readonly Timer walkTimer = new Timer { Interval = 55 };
     readonly FlowLayoutPanel commandsBar = new FlowLayoutPanel();
     readonly Panel editorHost = new Panel();
@@ -1142,7 +1151,8 @@ sealed class Viewer : Form, IMessageFilter
                           AccentColor = Color.FromArgb(113, 221, 246),
                           EditorPaper = Color.FromArgb(246, 249, 248), EditorInk = Color.FromArgb(32, 37, 41),
                           EditorWine = Color.FromArgb(104, 20, 54);
-    bool editing, mapActive, showMarkers = true, aiming, cursorLocked, aimToggleDown;
+    volatile bool editing;
+    bool mapActive, showMarkers = true, aiming, cursorLocked, aimToggleDown;
     bool rotationReady, walkKeyDown;
     bool syncingMarkerSize, propertiesOpen;
     bool choosingShortcut;
@@ -1177,17 +1187,35 @@ sealed class Viewer : Form, IMessageFilter
 
         commandsBar.Dock = DockStyle.Top;
         commandsBar.Height = 42;
-        commandsBar.WrapContents = false;
+        commandsBar.WrapContents = true;
+        commandsBar.AutoSize = true;
+        commandsBar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
         commandsBar.Padding = new Padding(6, 3, 0, 0);
         commandsBar.BackColor = PanelColor;
         Controls.Add(commandsBar);
         AddViewerButton(commandsBar, new Button(), "Girar · F6", RotateVideo, 105);
         AddViewerButton(commandsBar, mapButton, "Mapear · F5", () => QuickMode(false), 128);
+        AddViewerButton(commandsBar, new Button(), "Sensibilidad", () =>
+        {
+            if (!editing)
+                QuickMode(false);
+            if (editing)
+            {
+                editor.ScrollControlIntoView(cameraSettings);
+                UpdateEditor("Ajusta X e Y y pulsa Guardar o F5.");
+            }
+        }, 125);
         AddViewerButton(commandsBar, cancelButton, "Cancelar", () => QuickMode(true), 89);
         AddViewerButton(commandsBar, new Button(), "Pantalla completa · F11", ToggleFullscreen, 184);
         AddViewerButton(commandsBar, keysButton, "Ocultar teclas · F1", ToggleMarkers, 143);
 
-        AddEditorLabel(new Label(), "Controles", 30, EditorInk, true);
+        cameraSettings.Size = new Size(196, 164);
+        cameraSettings.Margin = Padding.Empty;
+        cameraSettings.Controls.Add(new Label { Text = "Sensibilidad del ratón", ForeColor = EditorWine,
+                                                Width = 188, Height = 23 });
+        AddSensitivity("Horizontal", horizontal, 0.43m);
+        AddSensitivity("Vertical", vertical, 0.15m);
+        editor.Controls.Add(cameraSettings);
         AddEditorLabel(new Label(), "Agregar controles", 25, EditorInk, true);
         var tools = new FlowLayoutPanel { Width = 196, Height = 106, Margin = Padding.Empty };
         editor.Controls.Add(tools);
@@ -1249,13 +1277,6 @@ sealed class Viewer : Form, IMessageFilter
             videoSurface.Invalidate();
         };
         AddViewerButton(properties, aimKeyButton, "", ChooseShortcut, 190);
-        cameraSettings.Width = 192;
-        cameraSettings.Height = 62;
-        cameraSettings.Controls.Add(new Label { Text = "Sensibilidad de cámara", ForeColor = EditorWine,
-                                               Width = 186, Height = 24 });
-        AddSensitivity("X", horizontal, 0.43m);
-        AddSensitivity("Y", vertical, 0.15m);
-        properties.Controls.Add(cameraSettings);
         properties.Controls.Add(sizeSettings);
         AddViewerButton(properties, removeButton, "Eliminar · Supr", () => RemoveControl(selected), 190);
         SetEditing(false);
@@ -1281,6 +1302,8 @@ sealed class Viewer : Form, IMessageFilter
         videoSurface.DragDrop += dragDrop;
         aimIdle.Tick += (s, e) =>
         {
+            if (streamClock.ElapsedMilliseconds - lastAimAt < 80)
+                return;
             aimIdle.Stop();
             if (held == Aim)
                 Lift();
@@ -1359,7 +1382,18 @@ sealed class Viewer : Form, IMessageFilter
         cameraSettings.Controls.Add(new Label { Text = label, ForeColor = EditorInk, AutoSize = true,
                                                Margin = new Padding(4, 6, 0, 0) });
         ConfigureNumber(input, "Sensibilidad " + label, 0.01m, 5m, initial, 2, 0.01m);
+        input.Width = 78;
         cameraSettings.Controls.Add(input);
+        var slider = new TrackBar {
+            Minimum = 1, Maximum = 500, Value = (int)(initial * 100), TickStyle = TickStyle.None,
+            AutoSize = false, Width = 182, Height = 24, SmallChange = 1, LargeChange = 10,
+            AccessibleName = "Ajustar sensibilidad " + label
+        };
+        slider.ValueChanged += (s, e) => input.Value = slider.Value / 100m;
+        input.ValueChanged += (s, e) => slider.Value = (int)Math.Round(input.Value * 100);
+        cameraSettings.Controls.Add(slider);
+        cameraSettings.SetFlowBreak(input, true);
+        cameraSettings.SetFlowBreak(slider, true);
     }
 
     void ConfigureNumber(NumericUpDown input, string label, decimal minimum, decimal maximum, decimal initial,
@@ -1389,6 +1423,8 @@ sealed class Viewer : Form, IMessageFilter
 
     void SetEditing(bool active)
     {
+        SuspendLayout();
+        commandsBar.SuspendLayout();
         editing = editorHost.Visible = cancelButton.Visible = active;
         keysButton.Visible = !active;
         dragging = selected = rebinding = Keys.None;
@@ -1398,6 +1434,15 @@ sealed class Viewer : Form, IMessageFilter
         mapButton.BackColor = editing ? EditorWine : ControlColor;
         mapButton.ForeColor = Color.White;
         SelectTool(Keys.None);
+        commandsBar.ResumeLayout(true);
+        ResumeLayout(true);
+        if (IsHandleCreated)
+        {
+            commandsBar.Refresh();
+            if (active)
+                editorHost.Refresh();
+            videoSurface.Invalidate();
+        }
     }
 
     void UpdateEditor(string hint = null)
@@ -1420,7 +1465,6 @@ sealed class Viewer : Form, IMessageFilter
         syncingMarkerSize = false;
         aimKeyButton.Visible = selected == Aim;
         aimKeyButton.Text = choosingShortcut ? "Pulsa una tecla…" : "Mostrar / ocultar · " + ShortcutLabel(aimKey);
-        cameraSettings.Visible = selected == Aim;
         editorHint.Text = hint ?? (target.HasValue ? "Pulsa la tecla para asignar el toque."
                                    : tool != Keys.None ? "Haz clic en el centro de " + ControlLabel(tool) + "."
                                    : quick.ContainsKey(Joystick) ? "Alinea el punto celeste de WASD con el centro del joystick."
@@ -1437,7 +1481,7 @@ sealed class Viewer : Form, IMessageFilter
         var canvas = videoSurface.Bounds;
         var marker = Marker(quick[selected], VideoRect(), rotation);
         int margin = MarkerRadius(selected) + 22;
-        int height = Math.Max(1, Math.Min(canvas.Height - 12, selected == Aim ? 362 : 252));
+        int height = Math.Max(1, Math.Min(canvas.Height - 12, 252));
         int right = marker.X + margin;
         int left = marker.X - margin - properties.Width;
         int x = right + properties.Width <= canvas.Right - 6 ? right : left;
@@ -1575,7 +1619,7 @@ sealed class Viewer : Form, IMessageFilter
         held = owner;
         touching = true;
         last = point;
-        Send("down " + last.X + " " + last.Y, move);
+        Send((move ? "move " : "down ") + last.X + " " + last.Y, move);
     }
 
     void StartMapped(Keys key)
@@ -1692,6 +1736,10 @@ sealed class Viewer : Form, IMessageFilter
         Point center = CursorCenter();
         if (mouse == center)
             return;
+        // Raw input is already relative. Avoid generating synthetic cursor events
+        // on every packet, especially with high polling rate mice.
+        if (rawMouse && Math.Abs(mouse.X - center.X) < 64 && Math.Abs(mouse.Y - center.Y) < 64)
+            return;
         Point screenCenter = PointToScreen(center);
         if (Cursor.Position == screenCenter)
             return; // Ignore queued synthetic moves after mouse capture changes.
@@ -1720,32 +1768,43 @@ sealed class Viewer : Form, IMessageFilter
             aimPosition = origin;
             SetContact(Aim, Hid(origin, area, rotation));
         }
-        var next = aimPosition;
-        // Soften large raw deltas without adding a frame of input latency.
+        // Linear distance independent of frame size, event batching and polling rate.
         float scale = Math.Max(area.Width, area.Height) / 1200f;
-        double magnitude = Math.Sqrt((double)dx * dx + (double)dy * dy);
-        if (magnitude > 24)
-            scale *= (float)Math.Sqrt(24 / magnitude);
-        next.X += dx * scale * (float)horizontal.Value;
-        next.Y += dy * scale * (float)vertical.Value;
-        Point point = Inside(Point.Round(next), zone);
+        var next = new PointF(aimPosition.X + dx * scale * (float)horizontal.Value,
+                              aimPosition.Y + dy * scale * (float)vertical.Value);
+        PointF clipped = ClampAim(next, zone);
+        MoveContact(clipped, area);
+        if (attack)
+            return;
+        if (clipped != next)
+        {
+            // Start a new swipe immediately, carrying the overflow across the edge.
+            // Never drag the live contact backwards through the game.
+            Lift();
+            var origin = AimOrigin(area, zone);
+            SetContact(Aim, Hid(origin, area, rotation));
+            MoveContact(ClampAim(new PointF(origin.X + (next.X - clipped.X),
+                                            origin.Y + (next.Y - clipped.Y)), zone), area);
+        }
+        lastAimAt = streamClock.ElapsedMilliseconds;
+        if (!aimIdle.Enabled)
+            aimIdle.Start();
+    }
+
+    static PointF ClampAim(PointF p, Rectangle zone)
+    {
+        return new PointF(Math.Max(zone.Left, Math.Min(zone.Right - 1, p.X)),
+                          Math.Max(zone.Top, Math.Min(zone.Bottom - 1, p.Y)));
+    }
+
+    void MoveContact(PointF point, Rectangle area)
+    {
+        aimPosition = point;
         Point contact = Hid(point, area, rotation);
         if (contact != last)
-            SetContact(attack ? Keys.LButton : Aim, contact);
-        if (attack)
-        {
-            aimPosition = zone.Contains(Point.Round(next)) ? next : (PointF)point;
-            return;
-        }
-        if (!zone.Contains(Point.Round(next)))
-        {
-            Lift();
-            return;
-        }
-        aimPosition = next;
-        aimIdle.Stop();
-        aimIdle.Start();
+            SetContact(held, contact);
     }
+
     internal static Point Marker(Point hid, Rectangle area, int turn)
     {
         int x = hid.X, y = hid.Y;
