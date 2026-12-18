@@ -1,10 +1,48 @@
-# Alex Mobile 1.2.0 · DevAlexzin
+# Alex Mobile 1.3.0 · DevAlexzin
 
 Aplicación independiente para ver y controlar un Android desde Windows 10 u 11 con .NET Framework 4.8. Usa [scrcpy 5.1 de Genymobile](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) y ADB. Para iPhone se integra [iMirror preview 1](https://github.com/phh235/iphone-mirror-windows/releases/tag/v0.1.0-preview.1), aplicación externa para Windows x64.
+
+## Editor y cámara
+
+1. Con el móvil conectado y el juego en la orientación deseada, abre **Mapeador**. Elige Android o iPhone y pulsa **Capturar pantalla**. Para Android hazlo antes de iniciar scrcpy. Para iPhone necesitas WDA. Las capturas quedan en memoria.
+2. En **Editor visual**, haz clic en la captura para crear un círculo. Arrastra para moverlo, usa la rueda para cambiar su tamaño o haz clic derecho para elegir otra tecla. **Asignar tecla** espera la siguiente tecla o botón sobre el lienzo. Para definir el centro de cámara crea un círculo provisional y pulsa **Centro de cámara**. El punto dorado muestra dónde comienza el giro. Pulsa **Guardar mapa**.
+3. En **Cámara y ratón**, aplica un ajuste al perfil activo. El editor modifica una captura estática, así que vuelve a capturar si giras el teléfono o cambias el diseño del juego.
+
+![Cámara en el entorno de pruebas](camara.png)
+
+| Ajuste inicial | Ratón · 125 Hz | JG · 4 ms |
+| --- | --- | --- |
+| Sensibilidad horizontal y vertical | 0,26 y 1,01 | 0,079 y 0,128 |
+| Activar y pausar | Botón lateral 1 | Ctrl izquierdo |
+| Envío solicitado | 125 Hz (8 ms) | 250 Hz (4 ms) |
+| DPI y sensibilidad alterna | 800 y 60 % | 800 y 60 % |
+| Freno y giro parejo | Desactivados | 6 y activado |
+
+Los ajustes se inspiran en los vídeos. La fórmula de movimiento es propia y la sensación puede variar. Ajusta los DPI según tu ratón. El sondeo nativo sigue el ritmo de envío, sin cambiar la configuración del hardware. Elige una tecla distinta para cada función. Si tu ratón no tiene botón lateral, cámbialo antes de empezar.
+
+4. Activa el mapeador. En Android pulsa **Iniciar pantalla**. En iPhone pulsa **Activar teclas** con un solo receptor abierto. Pon el vídeo en primer plano y pulsa el botón de captura. **Alt izquierdo** aplica sensibilidad alterna. Mantén **Q** en Android o **Ctrl derecho** en el ajuste de iPhone para liberar el cursor temporalmente. Perder el foco cancela la captura. FFplay usa Q y Esc para salir y conserva sus atajos, por lo que conviene evitar esas teclas con LensLink.
+5. Pulsa **F8**, gira una vuelta y vuelve a pulsar F8. Registros muestra una estimación de la distancia horizontal en centímetros según los DPI. La aceleración de Windows puede alterar la estimación. El modo Observador cuenta movimientos sin enviar gestos desde el mapeador. El diagnóstico muestra recuentos, sin guardar texto escrito.
+
+En Android, Cámara abre un canal de control de scrcpy 5.1 mediante un puerto ADB local temporal. Al terminar intenta retirar el puerto y el archivo temporal del teléfono. El ratón nativo se desactiva en este modo para evitar entradas duplicadas. Asigna los clics en el editor. **Mantener** requiere Cámara en Android y permite combinar pulsaciones con el giro. Sin Cámara se utiliza el envío de gestos por ADB. En iPhone el movimiento se convierte en deslizamientos separados. WDA puede omitir pulsaciones si ya hay un gesto en curso. No hay joystick analógico ni calibración automática del freno.
+
+El contador opcional de **Vídeo y audio** se coloca abajo a la izquierda. Mide imágenes renderizadas por scrcpy o paquetes de vídeo entregados a FFplay en USB. El segundo dato no mide la frecuencia de la pantalla. El intervalo de envío del ratón tampoco representa la latencia total.
 
 ## iPhone en Windows x64
 
 ![Pantalla de iPhone en Alex Mobile](iphone.png)
+
+### USB con audio mediante LensLink (experimental)
+
+![USB con audio](usb.png)
+
+1. Instala Apple Devices o iTunes en Windows x64 y [LensLink Camera](https://apps.apple.com/app/lenslink-camera/id6790673163) en el iPhone. Cierra otros receptores y conecta un solo iPhone por USB. Desbloquéalo y acepta Confiar únicamente en tu propio equipo.
+2. En **iPhone → USB con audio**, pulsa **Preparar este PC**. Comprueba cuántos teléfonos USB detecta el servicio de Apple. No cambia controladores. Pulsa **Instalar reproductor** para descargar [FFmpeg Essentials 9.1](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) (114 MiB). La aplicación verifica el paquete y FFplay mediante SHA-256.
+3. En LensLink elige **Mirror Screen → LensLink Screen → Iniciar transmisión**. Se comparte la pantalla completa, incluidas notificaciones. En el PC elige el audio y pulsa **Iniciar USB**. Para finalizar pulsa **Detener USB** y detén también la emisión en el iPhone.
+4. El receptor usa [el protocolo de LensLink](https://github.com/MyNamesEMurray/LensLink/blob/v1.17.1/docs/PROTOCOL.md) por el servicio local de Apple. FFplay reproduce H.264 o HEVC. Windows recibe audio de la app en PCM estéreo de 48 kHz cuando iOS lo permite. El búfer de audio parte de 50 ms. Sube el valor si hay cortes. El audio y el vídeo se reproducen por separado y pueden quedar desfasados.
+
+Este modo es independiente de iMirror y no requiere OBS. La [extensión de pantalla revisada](https://github.com/MyNamesEMurray/LensLink/blob/v1.17.1/ios-app/BroadcastExtension/ScreenStreamPipeline.swift) solicita 30 o 60 FPS. No ofrece 120 FPS por esta vía. Para controles se necesita WDA por separado.
+
+### USB con iMirror
 
 1. Instala [Apple Devices](https://support.apple.com/es-es/118290). Abre Alex Mobile y pulsa **iPhone → Instalar iMirror**. Acepta la descarga opcional de 29 MB. Es una versión de prueba externa sin firma. Se verifica el SHA-256 del ZIP antes de extraerlo.
 2. Conecta el cable de datos, desbloquea el teléfono y pulsa **Confiar** únicamente si reconoces el ordenador.
@@ -28,8 +66,8 @@ Necesitas [WebDriverAgent](https://github.com/appium/WebDriverAgent) firmado y e
 
 1. Conecta el mismo iPhone a WDA y al motor de vídeo abierto desde Alex Mobile. Comprueba que `http://127.0.0.1:8100/status` responde en tu PC.
 2. Pulsa **Mapeador de iPhone → Capturar pantalla**. Comprueba que la captura corresponde al teléfono correcto. Selecciona una posición, una letra, número o Enter y un toque o deslizamiento. Pulsa **Guardar tecla**.
-3. Pulsa **Activar teclas** y vuelve a la ventana de iMirror o UxPlay. Solo se procesan teclas asignadas en primer plano. Desactívalas antes de cambiar de dispositivo o girar la pantalla y repite la captura después.
-4. Se permite un gesto a la vez. Las pulsaciones mientras se procesa el anterior se descartan. No hay joystick continuo, multitáctil ni control de cámara a 500 Hz. Las respuestas de 150 ms o más se indican en Registros. El tiempo registrado mide la petición a WDA, no la latencia visual.
+3. Pulsa **Activar teclas** y vuelve a la ventana de iMirror, FFplay o UxPlay. Solo se procesan teclas asignadas en primer plano. Desactívalas antes de cambiar de dispositivo o girar la pantalla y repite la captura después.
+4. Se permite un gesto a la vez. Las pulsaciones mientras se procesa el anterior se descartan. WDA no ofrece multitáctil ni control continuo a 500 Hz. Las respuestas de 150 ms o más se indican en Registros. El tiempo registrado mide la petición a WDA, no la latencia visual.
 
 ### Cómo medir el retraso
 
@@ -56,7 +94,7 @@ Con ambos equipos en la misma red de confianza, activa **Depuración inalámbric
 
 - **Vídeo y audio** permite ajustar el límite de FPS, tamaño máximo, tasa de bits y códec. El rendimiento depende del teléfono. El audio requiere Android 11 o posterior y algunas apps lo bloquean.
 - **Controles** permite usar teclado y ratón UHID si son compatibles. En modo normal, el clic toca y el arrastre desliza.
-- En **Mapeador**, captura la pantalla, marca un punto, elige una letra o número y guarda el gesto. Activa el mapeador en Controles. Vuelve a capturar si giras el teléfono. Solo se procesan teclas asignadas con la ventana de scrcpy en primer plano. Cada pulsación produce un toque o deslizamiento discreto. La sensibilidad ajusta la distancia del deslizamiento. No hay joystick continuo. Respeta las reglas de cada juego.
+- En **Mapeador**, captura la pantalla, marca un punto, elige una letra o número y guarda el gesto. Activa el mapeador en Mapeador. Vuelve a capturar si giras el teléfono. Solo se procesan teclas asignadas con la ventana de scrcpy en primer plano. En el modo básico cada pulsación produce un toque o deslizamiento discreto. La sensibilidad ajusta la distancia del deslizamiento. No hay joystick continuo. Respeta las reglas de cada juego.
 - **Ajustes** incluye tema claro u oscuro, portada local y comprobación manual de versiones publicadas en este repositorio. Al iniciar sin portada local se intenta descargar la imagen del menú desde cdn.imagetourls.com. Si falla se muestra el diseño rojo con la A.
 - **Registros** permite revisar los errores. Antes de compartir registros revisa si contienen identificadores o direcciones de red.
 
@@ -69,8 +107,8 @@ En Linux con Bash, Mono (mcs, WinForms, libgdiplus), NSIS 3 y sha256sum, ejecuta
 ```sh
 ./build.sh
 xvfb-run -a ./test.sh
-# Para probar también los dos ZIP oficiales de scrcpy 5.1
-xvfb-run -a ./test.sh /ruta/scrcpy-win32-v5.1.zip /ruta/scrcpy-win64-v5.1.zip /ruta/iMirror-v0.1.0-windows-x64.zip /ruta/uxplay-windows.zip
+# Para probar también los paquetes de scrcpy, iMirror, UxPlay y FFmpeg
+xvfb-run -a ./test.sh /ruta/scrcpy-win32-v5.1.zip /ruta/scrcpy-win64-v5.1.zip /ruta/iMirror-v0.1.0-windows-x64.zip /ruta/uxplay-windows.zip /ruta/ffmpeg-9.1-essentials_build.zip
 ```
 
 Las pruebas comprueban argumentos, lectura de dispositivos simulados, perfiles, gestos, rechazo de paquetes alterados y navegación. La captura se tomó con Mono. Quedan pendientes las pruebas nativas de instalación, vídeo, audio y control con Windows y un móvil físico.

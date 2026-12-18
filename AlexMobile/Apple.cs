@@ -40,7 +40,17 @@ public partial class Dashboard
     void ApplePage()
     {
         var a = Box(page, 0, 82, 772, 175);
-        Txt(a, "Modo USB   ·   iMirror", 20, 10, 480, 33, 19, true);
+        Txt(a, "Modo USB   ·   iMirror", 20, 10, 390, 33, 19, true);
+        Btn(a, "USB con audio  →", 502, 8, 240,
+            () =>
+            {
+                if (!busy)
+                {
+                    tab = "USB con audio";
+                    Build();
+                }
+            },
+            true, 36);
         Txt(a,
             "Desbloquea el iPhone y acepta Confiar en este PC. Usa el audio del teléfono.\nEn iMirror elige Settings " +
                 "→ Connection → USB y pulsa Connect.",
@@ -53,7 +63,7 @@ public partial class Dashboard
         Txt(b, "Modo AirPlay   ·   Vídeo y audio en Windows", 20, 10, 720, 36, 19, true);
         Txt(b,
             "Misma red privada → Centro de control → Duplicar pantalla → Alex-Mobile.\nConsulta el PIN arriba a la " +
-            "derecha. Cierra UxPlay desde la bandeja para cambiar ajustes.",
+                "derecha. Cierra UxPlay desde la bandeja para cambiar ajustes.",
             20, 46, 733, 55, 14, false, true);
         var p = prefs.Iphone;
         Option(b, 20, 104, "Límite solicitado (FPS)", new[] { 30, 60, 90, 120 }, p.Fps, v => p.Fps = v);

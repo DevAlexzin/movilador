@@ -73,6 +73,82 @@ class Tests
                 Check(Engine.AirReady(Path.Combine(tmp, Engine.AirFolder)), "AirPlay x64");
             }
             var air = Dashboard.AirArguments(prefs.Iphone, true);
+            if (args.Length >= 5)
+            {
+                Engine.ExtractCable(args[4], tmp);
+                Check(Engine.Hash(Cable.Player(tmp)) == Cable.PlayerHash, "FFplay x64");
+            }
+            var doc = new System.Xml.XmlDocument();
+            doc.LoadXml(
+                "<plist><dict><key>DeviceList</key><array><dict><key>DeviceID</key><integer>4</" +
+                "integer><key>Properties</key><dict><key>ConnectionType</key><string>USB</string></dict></" +
+                "dict><dict><key>DeviceID</key><integer>5</integer><key>Properties</key><dict><key>ConnectionType</" +
+                "key><string>Network</string></dict></dict></array></dict></plist>");
+            Check(Cable.Devices(doc).Single() == 4, "Apple USB sin dispositivos de red");
+            using (var stream = new MemoryStream())
+            {
+                Action<byte, string> frame = (type, str) =>
+                {
+                    var bytes = System.Text.Encoding.ASCII.GetBytes(str);
+                    var header = new byte[20] { 79, 66, 83, 67, 1, type, 0, 1, 0, 0,
+                                                0,  0,  0,  0,  0, 0,    0, 0, 0, (byte)bytes.Length };
+                    stream.Write(header, 0, 20);
+                    stream.Write(bytes, 0, bytes.Length);
+                };
+                frame(1, "{\"kind\":\"screen\"}");
+                frame(2, "{\"codec\":\"hevc\"}");
+                frame(3, "video");
+                frame(9, "skip");
+                frame(10, "12345678");
+                stream.Position = 0;
+                string codec = null;
+                int videos = 0, audios = 0;
+                try
+                {
+                    Cable.Receive(stream, c => codec = c, b => videos += b.Length, b => audios += b.Length);
+                }
+                catch (EndOfStreamException)
+                {
+                }
+                Check(codec == "hevc" && videos == 5 && audios == 8, "LensLink · vídeo y PCM sin micrófono");
+                stream.Position = 0;
+                stream.WriteByte(0);
+                stream.Position = 0;
+                try
+                {
+                    Cable.Receive(stream, null, null, null);
+                    throw new Exception("Cabecera");
+                }
+                catch (InvalidDataException)
+                {
+                    Check(true, "rechazo de cabecera");
+                }
+            }
+            var packet = Touch.Packet(0, 5, new System.Drawing.Point(300, 100), new System.Drawing.Size(1920, 1080));
+            Check(packet.Length == 32 && packet[0] == 2 && packet[9] == 5 && packet[12] == 1 && packet[13] == 44 &&
+                      packet[18] == 7 && packet[19] == 128 && packet[23] == 255,
+                  "scrcpy · paquete táctil Android");
+            var cam = p.Clone("Mouse");
+            cam.Camera.Enabled = true;
+            cam.Keys.Clear();
+            Dashboard.ValidateCamera(cam);
+            Check(cam.Arguments("abc").Contains("--mouse=disabled") && Dashboard.Code("Lateral 1") == 5 &&
+                      Dashboard.Code("Espacio") == 32,
+                  "captura y botones");
+            var move = cam.Camera.Delta(100, 100, false);
+            Check(Math.Abs(move.X - 26) < .01 && Math.Abs(move.Y - 101) < .01, "sensibilidad 0.26 / 1.01");
+            cam.Camera.Jg();
+            Check(cam.Camera.Rate == 250 && cam.Camera.Brake == 6 && !p.Camera.Enabled, "perfil JG independiente");
+            cam.Keys.Add(new Binding { Key = "Q" });
+            try
+            {
+                Dashboard.ValidateCamera(cam);
+                throw new Exception("Conflicto");
+            }
+            catch (Exception ex)
+            {
+                Check(ex.Message.Contains("libres"), "conflicto de teclas");
+            }
             Check(air.Contains("-fps 120") && air.Contains("buffer-time=50000") && air.Contains("-vsync no"),
                   "AirPlay y audio");
             Check(Wda.Gesture(new Binding(), new System.Drawing.Size(401, 201), 100).Contains("\"x\":200"),

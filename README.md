@@ -1,10 +1,10 @@
 # Alex Mobile · DevAlexzin
 
-Versión 1.2.0 para Windows. Android usa scrcpy. En Windows x64 puedes probar iPhone por USB con iMirror o por AirPlay con UxPlay para recibir audio en el PC. El mapeador de iPhone requiere WebDriverAgent externo. Los perfiles solicitan hasta 120 FPS.
+Versión 1.3.0 para Windows. Android usa scrcpy. Incluye editor visual y dos ajustes de cámara. En Windows x64 puedes probar iPhone con audio por USB mediante LensLink o por AirPlay con UxPlay. El mapeador de iPhone requiere WebDriverAgent externo. Android y AirPlay permiten solicitar hasta 120 FPS. LensLink USB admite hasta 60 FPS.
 
 **[Descargar instalador de Windows](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile-Setup.exe)** · [Ejecutable portátil](https://github.com/DevAlexzin/movilador/raw/refs/heads/main/AlexMobile/AlexMobile.exe) · [Guía y pruebas](AlexMobile/README.md) · [SHA-256](AlexMobile/SHA256SUMS.txt)
 
-Versión de prueba sin firma digital. Elige **Instalar scrcpy + ADB** para Android o **iPhone → Instalar iMirror / Instalar AirPlay**. Se necesita Internet para descargar el motor elegido. La frecuencia real y la latencia dependen del equipo.
+Versión de prueba sin firma digital. Elige **Instalar scrcpy + ADB** para Android o **iPhone → USB con audio** para LensLink. Se necesita Internet para descargar el motor elegido. La frecuencia real y la latencia dependen del equipo.
 
 ![Inicio de Alex Mobile en el entorno de pruebas](AlexMobile/preview.png)
 

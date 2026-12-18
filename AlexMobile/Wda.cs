@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.IO;
 using System.Drawing;
@@ -81,6 +82,14 @@ static class Wda
         return serializer.Serialize(new { fromX = x, fromY = y, toX = Math.Min(screen.Width - 1, Math.Max(0, x + dx)),
                                           toY = Math.Min(screen.Height - 1, Math.Max(0, y + dy)), duration = 0.05 });
     }
+    public static Task Pan(string id, Binding b, Size size, PointF delta)
+    {
+        int fromX = size.Width * b.X / 100, fromY = size.Height * b.Y / 100;
+        int toX = Math.Max(0, Math.Min(size.Width - 1, fromX + (int)delta.X)),
+            toY = Math.Max(0, Math.Min(size.Height - 1, fromY + (int)delta.Y));
+        return Request("session/" + id + "/wda/dragfromtoforduration",
+                       new JavaScriptSerializer().Serialize(new { fromX, fromY, toX, toY, duration = 0.01 }));
+    }
     public static Task Send(string id, Binding b, Size screen, int gain)
     {
         return Request("session/" + id + "/wda/" + (b.Action == "Toque" ? "tap" : "dragfromtoforduration"),
@@ -90,6 +99,7 @@ static class Wda
 public partial class Dashboard
 {
     bool iosMap, armed, sending;
+    Process wdaWindow;
     Size iosSize;
     string wdaId;
     readonly HashSet<char> applePressed = new HashSet<char>();
@@ -115,7 +125,11 @@ public partial class Dashboard
     }
     void Disarm()
     {
+        if (!armed)
+            return;
         armed = false;
+        wdaWindow = null;
+        EndPolling();
         applePressed.Clear();
         if (mirror == null)
             keys.Stop();
@@ -129,45 +143,39 @@ public partial class Dashboard
             Disarm();
             return;
         }
-        if (appleProcess == null && airProcess == null)
-            throw new Exception("Inicia primero iMirror o AirPlay desde Alex Mobile.");
+        if (appleProcess == null && airProcess == null && player == null)
+            throw new Exception("Inicia primero el vídeo de iPhone desde Alex Mobile.");
+        if (new[] { appleProcess, airProcess, player }.Count(x => x != null) > 1)
+            throw new Exception("Mantén abierto un solo receptor de iPhone para asignar el control.");
         var p = prefs.Iphone;
-        if (p.Keys.Count == 0)
+        if (player != null && p.Camera.Enabled && p.Camera.Hold == "Q")
+            throw new Exception("FFplay utiliza Q para cerrar el vídeo. Asigna Ctrl der para liberar el cursor.");
+        if (mirror != null)
+            throw new Exception("Detén Android antes de activar el mapeador de iPhone.");
+        ValidateCamera(p);
+        if (p.Width == 0 || p.Keys.Count == 0 && !p.Camera.Enabled)
             throw new Exception("Captura la pantalla y guarda una tecla.");
         iosSize = await Wda.Screen();
         if (iosSize.Width <= 0 || iosSize.Height <= 0 || (iosSize.Width > iosSize.Height) != (p.Width > p.Height))
             throw new Exception("Vuelve a capturar la pantalla con la orientación actual.");
         wdaId = await Wda.Session();
-        if (appleProcess == null && airProcess == null)
+        if (appleProcess == null && airProcess == null && player == null)
             return;
+        wdaWindow = player ?? airProcess ?? appleProcess;
         armed = true;
-        keys.Start();
+        BeginPolling(p);
         Build();
     }
-    void PollApple()
-    {
-        pressed.Clear();
-        foreach (var b in prefs.Iphone.Keys)
-        {
-            if (b.Key != "Enter" && !Regex.IsMatch(b.Key, "^[A-Z0-9]$"))
-                continue;
-            char k = b.Key == "Enter" ? '\r' : b.Key[0];
-            if ((GetAsyncKeyState(k) & 0x8000) == 0)
-            {
-                applePressed.Remove(k);
-                continue;
-            }
-            if (applePressed.Add(k) && !sending)
-                SendApple(b);
-        }
-    }
-    async void SendApple(Binding b)
+    async void SendApple(Binding b, PointF movement = default(PointF))
     {
         sending = true;
         var watch = Stopwatch.StartNew();
         try
         {
-            await Wda.Send(wdaId, b, iosSize, prefs.Iphone.Gain);
+            if (b.Action == "Vista")
+                await Wda.Pan(wdaId, b, iosSize, movement);
+            else
+                await Wda.Send(wdaId, b, iosSize, prefs.Iphone.Gain);
             if (watch.ElapsedMilliseconds >= 150)
                 Log("WDA · Respuesta del comando en " + watch.ElapsedMilliseconds + " ms. No mide el vídeo.");
         }

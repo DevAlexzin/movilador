@@ -15,6 +15,7 @@ namespace AlexMobile
 {
 public class Binding
 {
+    public int Radius = 18;
     public string Key = "Q", Action = "Toque";
     public int X = 50, Y = 50;
     public override string ToString()
@@ -38,6 +39,7 @@ public class Binding
 public class Profile
 {
     public string Name = "Predeterminado", Codec = "h264";
+    public CameraOptions Camera = new CameraOptions();
     public int BufferMs = 50;
     public int Fps = 60, Size = 1080, Rate = 8, Gain = 100, Width, Height;
     public bool Sound = true, Full, Awake = true, ScreenOff, Keyboard, Mouse, Map;
@@ -50,7 +52,10 @@ public class Profile
     {
         var copy = (Profile)MemberwiseClone();
         copy.Name = name;
-        copy.Keys = new List<Binding>(Keys);
+        copy.Camera = Camera.Copy();
+        copy.Keys =
+            Keys.Select(k => new Binding { Key = k.Key, X = k.X, Y = k.Y, Action = k.Action, Radius = k.Radius })
+                .ToList();
         return copy;
     }
     public static Profile Fast()
@@ -70,7 +75,9 @@ public class Profile
                (Map        ? " --keyboard=disabled"
                 : Keyboard ? " --keyboard=uhid"
                            : "") +
-               (Mouse ? " --mouse=uhid" : "");
+               (Map && Camera.Enabled ? " --mouse=disabled"
+                : Mouse               ? " --mouse=uhid"
+                                      : "");
     }
 }
 public class Preferences
@@ -78,8 +85,10 @@ public class Preferences
     public List<Profile> Profiles = new List<Profile>();
     public int Index;
     public bool Light, X86;
-    public Profile Iphone = new Profile { Name = "iPhone", Fps = 120, Size = 1280 };
-    public bool AutoGpu = true;
+    public int UsbBuffer = 50;
+    public Profile Iphone =
+        new Profile { Name = "iPhone", Camera = new CameraOptions { Hold = "Ctrl der" }, Fps = 120, Size = 1280 };
+    public bool AutoGpu = true, ShowFps = true;
     public static Preferences Load(string path)
     {
         if (!File.Exists(path))
@@ -206,8 +215,13 @@ public static class Engine
         ExtractPackage(zip, root, "9d3a51c15fc9db857351195e7eb7bbb21700d9ae25d936a54bcf8536b62cca18", "", AirFolder,
                        AirReady);
     }
-    static void ExtractPackage(string zip, string root, string expected, string source, string target,
-                               Func<string, bool> ready)
+    public static void ExtractCable(string zip, string root)
+    {
+        ExtractPackage(zip, root, "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd", Cable.Folder,
+                       Cable.Folder, d => Hash(Path.Combine(d, "bin", "ffplay.exe")) == Cable.PlayerHash);
+    }
+    public static void ExtractPackage(string zip, string root, string expected, string source, string target,
+                                      Func<string, bool> ready)
     {
         if (Hash(zip) != expected)
             throw new InvalidDataException("La verificación SHA-256 del motor falló.");
@@ -229,7 +243,8 @@ public static class Engine
                 Directory.Delete(tmp, true);
         }
     }
-    public static async Task Install(bool x86, Action<int> report, bool apple = false, bool air = false)
+    public static async Task Install(bool x86, Action<int> report, bool apple = false, bool air = false,
+                                     bool cable = false)
     {
         string zip = Path.Combine(Root, Guid.NewGuid().ToString("N") + ".zip");
         try
@@ -238,7 +253,8 @@ public static class Engine
             {
                 client.DownloadProgressChanged += (s, e) => report(e.ProgressPercentage);
                 await client.DownloadFileTaskAsync(
-                    new Uri(air     ? AirUrl
+                    new Uri(cable   ? Cable.Url
+                            : air   ? AirUrl
                             : apple ? AppleUrl
                                     : "https://github.com/Genymobile/scrcpy/releases/download/v5.1/" + Folder(x86) +
                                           ".zip"),
@@ -246,7 +262,9 @@ public static class Engine
             }
             await Task.Run(() =>
                            {
-                               if (air)
+                               if (cable)
+                                   ExtractCable(zip, Root);
+                               else if (air)
                                    ExtractAir(zip, Root);
                                else if (apple)
                                    ExtractApple(zip, Root);

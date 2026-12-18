@@ -17,7 +17,7 @@ public partial class Dashboard : Form
 {
     const string Repo = "https://github.com/DevAlexzin/movilador";
     const string ArtUrl = "https://cdn.imagetourls.com/uploads/tyImg/QaMsXKgT.jpg";
-    const string VersionNumber = "1.2.0";
+    const string VersionNumber = "1.3.0";
     static readonly Color Red = Color.FromArgb(211, 29, 57);
     Color bg, card, ink, dim, field;
     readonly string settings = Path.Combine(Engine.Root, "perfiles.xml"),
@@ -88,6 +88,11 @@ public partial class Dashboard : Form
         Build();
         detect.Tick += async (s, e) => await Scan();
         keys.Tick += MapTick;
+        if (!preview)
+        {
+            stats.Tick += CounterTick;
+            stats.Start();
+        }
         Shown += async (s, e) =>
         {
             if (preview)
@@ -107,6 +112,9 @@ public partial class Dashboard : Form
                 return;
             }
             closed = true;
+            stats.Stop();
+            hud?.Dispose();
+            CloseCable();
             detect.Stop();
             Stop();
             Save();
@@ -282,6 +290,12 @@ public partial class Dashboard : Form
         state.TextAlign = ContentAlignment.MiddleRight;
         switch (tab)
         {
+        case "Cámara":
+            CameraPage();
+            break;
+        case "USB con audio":
+            CablePage();
+            break;
         case "iPhone":
             ApplePage();
             break;
@@ -474,7 +488,7 @@ public partial class Dashboard : Form
         Choice(box, x, y, w, prefs.Profiles.ToArray(), P,
                value =>
                {
-                   if (mirror != null)
+                   if (mirror != null || busy)
                    {
                        MessageBox.Show("Detén la pantalla antes de cambiar de perfil.");
                        Build();
@@ -513,8 +527,8 @@ public partial class Dashboard : Form
         Toggle(a, "Abrir en pantalla completa", 20, 375, 610, P.Full, v => P.Full = v);
         Toggle(a, "Mantener el móvil activo mientras carga", 20, 417, 610, P.Awake, v => P.Awake = v);
         Toggle(a, "Apagar la pantalla física durante la sesión", 20, 459, 650, P.ScreenOff, v => P.ScreenOff = v);
-        Txt(a, "Android · El límite de FPS depende del juego, del móvil y del monitor.", 20, 502, 721, 32, 14, false,
-            true);
+        Toggle(a, "Mostrar FPS abajo a la izquierda (scrcpy y LensLink USB)", 20, 502, 728, prefs.ShowFps,
+               v => prefs.ShowFps = v);
     }
     void Option(Panel box, int x, int y, string label, int[] options, int current, Action<int> change)
     {
@@ -699,7 +713,10 @@ public partial class Dashboard : Form
     }
     void RefreshState()
     {
-        state.Text = tab == "iPhone"                     ? AppleStatus()
+        state.Text = tab == "USB con audio" ? (wire == null ? "LensLink   ·   Windows x64" : "LensLink   ·   USB")
+                     : iosMap && (tab == "Cámara" || tab == "Mapeador")
+                         ? (armed ? "iPhone · Teclas activas" : "iPhone · WebDriverAgent")
+                     : tab == "iPhone"                   ? AppleStatus()
                      : mirror != null && liveFps != null ? "Android   ·   " + liveFps + " FPS renderizados"
                                                          : status;
         if (appleButton != null && !appleButton.IsDisposed)
@@ -846,60 +863,88 @@ public partial class Dashboard : Form
         }
     }
     string sessionId;
-    void Start()
+    async void Start()
     {
         if (Current() == null || mirror != null)
             return;
-        if (P.Map && (P.Keys.Count == 0 || P.Width == 0))
+        if (P.Map && (P.Keys.Count == 0 && !P.Camera.Enabled || P.Width == 0 || P.Height == 0))
         {
             MessageBox.Show("Captura la pantalla y asigna una tecla en Mapeador.");
             return;
         }
-        liveFps = null;
-        sessionId = selected;
-        var p = new Process { StartInfo = Engine.StartInfo(Dir, "scrcpy.exe", P.Arguments(sessionId)),
-                              EnableRaisingEvents = true };
-        DataReceivedEventHandler read = (s, e) =>
+        if (busy)
+            return;
+        if (armed)
         {
-            if (!closed && e.Data != null)
-                Post(() =>
-                     {
-                         var fps = ReadFps(e.Data);
-                         if (fps == null)
-                             Log(e.Data);
-                         else if (mirror == p)
-                         {
-                             liveFps = fps;
-                             RefreshState();
-                         }
-                     });
-        };
-        p.OutputDataReceived += read;
-        p.ErrorDataReceived += read;
-        p.Exited += (s, e) => Post(() =>
-                                   {
-                                       if (mirror == p)
-                                       {
-                                           if (!armed)
-                                               keys.Stop();
-                                           mirror = null;
-                                           status = "Sesión finalizada";
-                                           RefreshState();
-                                           if (p.ExitCode != 0)
-                                               Log("scrcpy terminó con error. Revisa el códec o la conexión.");
-                                       }
-                                       p.Dispose();
-                                   });
-        p.Start();
-        mirror = p;
-        p.BeginOutputReadLine();
-        p.BeginErrorReadLine();
-        status = "Iniciando pantalla…";
+            MessageBox.Show("Desactiva las teclas de iPhone antes de iniciar Android.");
+            return;
+        }
+        busy = true;
         RefreshState();
-        if (P.Map)
+        try
         {
-            pressed.Clear();
-            keys.Start();
+            liveFps = null;
+            sessionId = selected;
+            if (P.Map)
+                ValidateCamera(P);
+            if (P.Map && P.Camera.Enabled)
+            {
+                touch = await Touch.Open(Dir, sessionId, new Size(P.Width, P.Height));
+            }
+
+            var p = new Process { StartInfo = Engine.StartInfo(Dir, "scrcpy.exe", P.Arguments(sessionId)),
+                                  EnableRaisingEvents = true };
+            DataReceivedEventHandler read = (s, e) =>
+            {
+                if (!closed && e.Data != null)
+                    Post(() =>
+                         {
+                             var fps = ReadFps(e.Data);
+                             if (fps == null)
+                                 Log(e.Data);
+                             else if (mirror == p)
+                             {
+                                 liveFps = fps;
+                                 RefreshState();
+                             }
+                         });
+            };
+            p.OutputDataReceived += read;
+            p.ErrorDataReceived += read;
+            p.Exited += (s, e) => Post(() =>
+                                       {
+                                           if (mirror == p)
+                                           {
+                                               EndPolling();
+                                               mirror = null;
+                                               status = "Sesión finalizada";
+                                               RefreshState();
+                                               if (p.ExitCode != 0)
+                                                   Log("scrcpy terminó con error. Revisa el códec o la conexión.");
+                                           }
+                                           p.Dispose();
+                                       });
+            p.Start();
+            mirror = p;
+            p.BeginOutputReadLine();
+            p.BeginErrorReadLine();
+            status = "Iniciando pantalla…";
+            RefreshState();
+            if (P.Map)
+            {
+                pressed.Clear();
+                BeginPolling(P);
+            }
+        }
+        catch (Exception ex)
+        {
+            EndPolling();
+            Error(ex);
+        }
+        finally
+        {
+            busy = false;
+            RefreshState();
         }
     }
     void Post(Action action)
@@ -915,8 +960,7 @@ public partial class Dashboard : Form
     }
     void Stop()
     {
-        if (!armed)
-            keys.Stop();
+        EndPolling();
         var p = mirror;
         if (p == null)
             return;
@@ -937,36 +981,6 @@ public partial class Dashboard : Form
     static extern short GetAsyncKeyState(int key);
     readonly HashSet<char> pressed = new HashSet<char>();
     int pending;
-    void MapTick(object sender, EventArgs e)
-    {
-
-        uint pid;
-        GetWindowThreadProcessId(GetForegroundWindow(), out pid);
-        if (armed && (Owns(appleProcess, pid) || Owns(airProcess, pid)))
-        {
-            PollApple();
-            return;
-        }
-        applePressed.Clear();
-        if (!P.Map || !Owns(mirror, pid))
-        {
-            pressed.Clear();
-            return;
-        }
-        foreach (var b in P.Keys)
-        {
-            if (b.Key != "Enter" && !Regex.IsMatch(b.Key, "^[A-Z0-9]$"))
-                continue;
-            char k = b.Key == "Enter" ? '\r' : b.Key[0];
-            if ((GetAsyncKeyState(k) & 0x8000) == 0)
-            {
-                pressed.Remove(k);
-                continue;
-            }
-            if (pressed.Add(k) && pending < 4)
-                SendInput(b);
-        }
-    }
     async void SendInput(Binding b)
     {
         pending++;
@@ -990,8 +1004,17 @@ public partial class Dashboard : Form
         var a = Box(page, 0, 82, 772, 555);
         Btn(a, "Android", 16, 10, 122, () => SwitchMap(false), !iosMap);
         Btn(a, "iPhone · WDA", 148, 10, 155, () => SwitchMap(true), iosMap);
-        Txt(a, iosMap ? "Sesión local en 127.0.0.1 con puerto 8100" : "Selecciona un punto y asigna una tecla.", 320,
-            10, 435, 35, 14, true);
+        Btn(a, "Editor visual", 320, 10, 193, () => Editor(model));
+        Btn(a, "Cámara y ratón", 527, 10, 224,
+            () =>
+            {
+                if (busy)
+                    return;
+                if (Locked())
+                    throw new Exception("Detén primero la sesión o desactiva las teclas.");
+                tab = "Cámara";
+                Build();
+            });
         var view =
             Add(a, new PictureBox { SizeMode = PictureBoxSizeMode.Zoom, Image = shot, BackColor = Hex("0A0B0F") }, 16,
                 61, 464, 332);
@@ -1036,6 +1059,8 @@ public partial class Dashboard : Form
         Btn(a, "Capturar pantalla", 16, 451, 207,
             () => Run(async () =>
                       {
+                          if (Locked())
+                              throw new Exception("Detén el mapeador antes de capturar.");
                           if (iosMap)
                           {
                               var image = await Wda.Capture();
@@ -1073,17 +1098,15 @@ public partial class Dashboard : Form
             var enabled = Toggle(a, "Activar al iniciar", 501, 52, 255, model.Map, v => model.Map = v);
             enabled.Enabled = mirror == null;
         }
-        var key = Choice(a, 501, 102, 78,
-                         "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".Select(c => (object)c.ToString())
-                             .Concat(new object[] { "Enter" })
-                             .ToArray(),
-                         "Q",
+        var key = Choice(a, 501, 102, 121, buttons, "F",
                          v =>
                          {});
-        var action =
-            Choice(a, 590, 102, 161, new object[] { "Toque", "Arriba", "Abajo", "Izquierda", "Derecha" }, "Toque",
-                   v =>
-                   {});
+        var action = Choice(a, 630, 102, 121,
+                            iosMap ? new object[] { "Toque", "Arriba", "Abajo", "Izquierda", "Derecha" }
+                                   : new object[] { "Toque", "Mantener", "Arriba", "Abajo", "Izquierda", "Derecha" },
+                            "Toque",
+                            v =>
+                            {});
         var list = Add(
             a,
             new ListBox { BackColor = field, BorderStyle = BorderStyle.None, Font = Face(13), IntegralHeight = false },
@@ -1104,9 +1127,16 @@ public partial class Dashboard : Form
         Btn(a, "Guardar tecla", 501, 151, 250,
             () =>
             {
+                if (Locked())
+                    throw new Exception("Detén primero el mapeador.");
                 if (shot == null)
                     throw new Exception("Captura primero la pantalla.");
                 string k = key.SelectedItem.ToString();
+                if (!iosMap && (Code(k) <= 6 || action.SelectedItem.ToString() == "Mantener"))
+                {
+                    model.Camera.Enabled = true;
+                    model.Map = true;
+                }
                 model.Keys.RemoveAll(b => b.Key == k);
                 model.Keys.Add(new Binding {
                     Key = k,
@@ -1116,6 +1146,12 @@ public partial class Dashboard : Form
                 });
                 model.Width = shot.Width;
                 model.Height = shot.Height;
+                if (!iosMap && model.Camera.Enabled)
+                {
+                    Save();
+                    Build();
+                    return;
+                }
                 list.Items.Clear();
                 list.Items.AddRange(model.Keys.ToArray());
                 Save();
@@ -1124,6 +1160,8 @@ public partial class Dashboard : Form
         Btn(a, "Eliminar tecla", 501, 404, 250,
             () =>
             {
+                if (Locked())
+                    return;
                 if (list.SelectedIndex >= 0)
                 {
                     model.Keys.RemoveAt(list.SelectedIndex);
@@ -1133,7 +1171,7 @@ public partial class Dashboard : Form
                 }
             });
         Txt(a,
-            iosMap ? "Requiere WebDriverAgent en tu iPhone. Solo actúa con iMirror o UxPlay en primer plano."
+            iosMap ? "Requiere WebDriverAgent local (puerto 8100) y el vídeo en primer plano."
                    : "Con el mapeador activo solo se envían las teclas asignadas. Usa la ventana de scrcpy.",
             501, 452, 250, 95, 13, false, true);
     }
