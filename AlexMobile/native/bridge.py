@@ -80,3 +80,26 @@ patch(p,'''PhysicalHidCommand::TouchSequence { .. } => {
                             TOUCH_CONTACT_DOWN.store(false, Ordering::SeqCst);''',
         '''PhysicalHidCommand::TouchSequence { steps } => {
                             TOUCH_CONTACT_DOWN.store(steps.last().map_or(false, |s| s.0), Ordering::SeqCst);''')
+
+shutil.copy(src/'contacts.rs',root/'bin/contacts.rs')
+patch(p, 'pub enum PhysicalHidCommand {', '''pub enum PhysicalHidCommand {
+    Contacts { reports: Vec<([u8; 58], u64)> },''')
+patch(p,'match &env.cmd {','''match &env.cmd {
+                        PhysicalHidCommand::Contacts { reports } => {
+                            let active = reports.last().is_some_and(|(r,_)|
+                                (0..r[1] as usize).any(|i| r[3+5*i] & 0xc0 != 0));
+                            TOUCH_CONTACT_DOWN.store(active, Ordering::SeqCst);
+                        }''')
+patch(p,'match env.cmd {','''match env.cmd {
+                            PhysicalHidCommand::Contacts { reports } => {
+                                ensure_auth_settle();
+                                for (mut report, delay) in reports {
+                                    report[44..50].copy_from_slice(&monotonic_ns_48().to_le_bytes()[..6]);
+                                    let req = build_uhid_send_xpc(report.to_vec(), UHID_TOUCHSCREEN_SERVICE_ID);
+                                    send_xpc_oneway_auto_heal(&router, uhid_port, &mut uhid_xpc,
+                                        &req, Some(&mut kb_service_id), "universalhidservice").await?;
+                                    sent_this_cmd += 1;
+                                    if delay != 0 { std::thread::sleep(Duration::from_millis(delay)); }
+                                }
+                                Ok(sent_this_cmd)
+                            }''')

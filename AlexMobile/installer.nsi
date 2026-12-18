@@ -5,7 +5,7 @@ OutFile "AlexMobile-Setup.exe"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\DevAlexzin\AlexMobile"
 SetCompressor /SOLID lzma
-BrandingText "DevAlexzin · Alex Mobile 1.5.18"
+BrandingText "DevAlexzin · Alex Mobile 1.5.19"
 InstallColors FFFFFF 191A21
 InstProgressFlags smooth colored
 ShowInstDetails show
@@ -32,7 +32,7 @@ Section
  CreateShortcut "$DESKTOP\Alex Mobile.lnk" "$INSTDIR\AlexMobile.exe"
  CreateShortcut "$SMPROGRAMS\Alex Mobile.lnk" "$INSTDIR\AlexMobile.exe"
  WriteRegStr HKCU "${KEY}" "DisplayName" "Alex Mobile"
- WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.5.18"
+ WriteRegStr HKCU "${KEY}" "DisplayVersion" "1.5.19"
  WriteRegStr HKCU "${KEY}" "Publisher" "DevAlexzin"
  WriteRegStr HKCU "${KEY}" "DisplayIcon" "$INSTDIR\AlexMobile.exe"
  WriteRegStr HKCU "${KEY}" "UninstallString" '"$INSTDIR\Desinstalar.exe"'

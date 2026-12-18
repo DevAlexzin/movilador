@@ -1,3 +1,4 @@
+mod contacts;
 // Alex Mobile USB bridge. GPL-3.0. Uses iPhone Link 5.1.0 by Kelvin Daniyar.
 use iphone_link_apple::{mirror, physical_stream::{self,PhysicalHidCommand as Hid},usbmux};
 use std::{io::{self,BufRead,Write},time::Duration,thread};
@@ -58,21 +59,9 @@ fn preserve_contact_boundaries() {
 fn command(line:&str) {
     let mut fields=line.split_whitespace();
     let cmd=match fields.next() {
-        Some(v @ ("down"|"move"|"up")) => {
-            let mut number=|| fields.next()?.parse::<u16>().ok();
-            let (Some(x),Some(y))=(number(),number()) else { return };
-            Hid::Touch {contact:v!="up",x,y}
-        },
-        // Keep the initial center and drag together, even with a busy HID queue.
-        Some("stick") => {
-            let mut number=|| fields.next()?.parse::<u16>().ok();
-            let (Some(x),Some(y),Some(tx),Some(ty))=(number(),number(),number(),number()) else {return};
-            let mid=|a:u16,b:u16| ((a as u32+b as u32)/2) as u16;
-            Hid::TouchSequence {steps:vec![
-                (true,x,y,12),
-                (true,mid(x,tx),mid(y,ty),10),
-                (true,tx,ty,0),
-            ]}
+        Some("frame" | "move" | "stick") => {
+            let Some(reports) = contacts::frames(line) else {return};
+            Hid::Contacts { reports }
         },
         Some("keys") => {
             let Ok(usages)=fields.take(6).map(str::parse::<u8>).collect::<Result<Vec<_>,_>>() else {return};

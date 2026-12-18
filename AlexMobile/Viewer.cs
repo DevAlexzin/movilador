@@ -71,14 +71,18 @@ sealed class Viewer : Form, IMessageFilter
     volatile int quality = 1;
     volatile bool useGpu;
     volatile string videoBackend = "HEVC";
-    bool touching, typing, repaintQueued, fullscreen;
+    bool typing, repaintQueued, fullscreen;
     Rectangle windowBounds;
     FormWindowState windowState;
     long lastFrame, lastRefresh, readyAt;
     static readonly string[] QualityLabels = { "540p", "720p", "nativo" };
     static readonly Stopwatch streamClock = Stopwatch.StartNew();
     int rotation;
-    Point last;
+    // A contact keeps its identity until explicitly lifted. Keys.None is the free pointer.
+    readonly Keys?[] owners = new Keys?[5];
+    readonly Point[] positions = new Point[5];
+    internal bool Down(Keys key) => Array.IndexOf(owners, (Keys?)key) >= 0;
+    internal Point PositionOf(Keys key) => positions[Array.IndexOf(owners, (Keys?)key)];
     string message = "Conectando por USB…\nDesbloquea el iPhone y confirma el modo desarrollador.\nLa primera " +
                      "conexión puede tardar y requiere Internet.";
     volatile string sound = "Esperando audio";
@@ -270,8 +274,8 @@ sealed class Viewer : Form, IMessageFilter
         };
         MouseCaptureChanged += (s, e) =>
         {
-            if (!Capture && touching && held == Keys.None)
-                Release();
+            if (!Capture && Down(Keys.None))
+                Lift(Keys.None);
         };
         FormClosing += (s, e) =>
         {
@@ -948,38 +952,77 @@ sealed class Viewer : Form, IMessageFilter
     }
     void Contact(Point p)
     {
-        lock (sync)
-        {
-            if (frame == null || message != null)
-                return;
-            Rectangle rect = VideoRect();
-            if (!rect.Contains(p))
-                return;
-            last = Hid(p, rect, rotation);
-        }
-        bool move = touching;
-        touching = true;
-        Capture = true;
-        Send((move ? "move " : "down ") + last.X + " " + last.Y, move);
-    }
-    void Lift()
-    {
-        if (!touching)
+        if (frame == null || message != null)
             return;
-        aimIdle.Stop();
-        walkTimer.Stop();
-        held = Keys.None;
-        touching = false;
-        Send("up " + last.X + " " + last.Y);
-        Capture = false;
+        Rectangle rect = VideoRect();
+        if (rect.Contains(p) && SetContact(Keys.None, Hid(p, rect, rotation)))
+            Capture = true;
     }
+
+    // Complete snapshots allow both queues to discard obsolete moves without
+    // losing another finger's position. Never coalesce a down or release.
+    void Snapshot(string command, int release = -1)
+    {
+        var line = new System.Text.StringBuilder(command);
+        for (int i = 0; i < owners.Length; i++)
+            if (owners[i].HasValue)
+                line.Append(' ').Append(i == release || release == -2 ? i : 192 + i)
+                    .Append(' ').Append(positions[i].X).Append(' ').Append(positions[i].Y);
+        Send(line.ToString(), command == "move");
+    }
+
+    bool SetContact(Keys owner, Point point, Point? stickTarget = null)
+    {
+        int slot = Array.IndexOf(owners, (Keys?)owner);
+        bool move = slot >= 0;
+        if (!move)
+        {
+            slot = !owners[2].HasValue ? 2 : Array.IndexOf(owners, (Keys?)null);
+            if (slot < 0)
+                return false;
+            owners[slot] = owner;
+        }
+        if (move && positions[slot] == point)
+            return true;
+        positions[slot] = point;
+        if (stickTarget.HasValue)
+        {
+            Point end = stickTarget.Value;
+            Snapshot("stick " + slot + " " + end.X + " " + end.Y);
+            positions[slot] = end;
+        }
+        else
+            Snapshot(move ? "move" : "frame");
+        return true;
+    }
+
+    void Lift(Keys key)
+    {
+        int slot = Array.IndexOf(owners, (Keys?)key);
+        if (slot < 0)
+            return;
+        Snapshot("frame", slot);
+        owners[slot] = null;
+        if (key == Aim) aimIdle.Stop();
+        if (key == Walk) walkTimer.Stop();
+        if (!Down(Keys.None) && !Down(Keys.LButton) && !Down(Keys.RButton) && !Down(Keys.MButton))
+            Capture = false;
+    }
+
     void Release()
     {
         aimToggleDown = false;
         walkKeyDown = false;
         movement.Clear();
+        if (Array.Exists(owners, k => k.HasValue))
+        {
+            Snapshot("frame", -2);
+            Array.Clear(owners, 0, owners.Length);
+        }
+        aimIdle.Stop();
+        walkTimer.Stop();
+        Capture = false;
         SetAim(false);
-        Lift();
         if (pressed.Count != 0)
         {
             pressed.Clear();
@@ -1032,17 +1075,17 @@ sealed class Viewer : Form, IMessageFilter
             else if (packet.X != 0 || packet.Y != 0)
                 AimDelta(packet.X, packet.Y);
         }
-        if ((editing || aiming || held != Keys.None) && m.Msg >= Press && m.Msg <= LiftTouch)
+        if ((editing || aiming || Array.Exists(owners, k => k.HasValue && k != Keys.None)) && m.Msg >= Press && m.Msg <= LiftTouch)
             return;
         if (m.Msg == LiftTouch)
         {
-            Lift();
+            Lift(Keys.None);
             return;
         }
         if (m.Msg == Press || m.Msg == MoveTouch)
         {
             int packed = m.LParam.ToInt32();
-            if (Form.ActiveForm == this && !typing && (m.Msg == Press || touching))
+            if (Form.ActiveForm == this && !typing && (m.Msg == Press || Down(Keys.None)))
                 Contact(new Point(packed & 65535, (packed >> 16) & 65535));
             return;
         }
@@ -1066,17 +1109,15 @@ sealed class Viewer : Form, IMessageFilter
             button != Keys.None && quick.ContainsKey(button))
         {
             StartMapped(button);
-            if (held == button)
+            if (Down(button))
                 Capture = true;
             return;
         }
         if (cursorLocked)
             return;
-        if (e.Button == MouseButtons.Left && (held == Keys.None || directPointer) &&
+        if (e.Button == MouseButtons.Left &&
             frame != null && message == null && VideoRect().Contains(e.Location))
         {
-            if (held != Keys.None)
-                Lift();
             Contact(e.Location);
         }
     }
@@ -1097,7 +1138,7 @@ sealed class Viewer : Form, IMessageFilter
             MoveAim(e.Location);
             return;
         }
-        if (held == Keys.None && touching && e.Button == MouseButtons.Left)
+        if (Down(Keys.None) && e.Button == MouseButtons.Left)
             Contact(e.Location);
     }
     protected override void OnMouseUp(MouseEventArgs e)
@@ -1108,17 +1149,11 @@ sealed class Viewer : Form, IMessageFilter
             Capture = false;
             return;
         }
-        if (held != Keys.None && held == MouseKey(e.Button))
-        {
-            Lift();
-            UpdateJoystick();
-            return;
-        }
-        if (held == Keys.None && touching && e.Button == MouseButtons.Left)
-        {
-            Lift();
-            UpdateJoystick();
-        }
+        Keys key = MouseKey(e.Button);
+        if (key != Keys.None)
+            Lift(key);
+        if (e.Button == MouseButtons.Left)
+            Lift(Keys.None);
     }
 
     static Keys MouseKey(MouseButtons button)
@@ -1157,7 +1192,7 @@ sealed class Viewer : Form, IMessageFilter
     bool syncingMarkerSize, propertiesOpen;
     bool choosingShortcut;
     Point? target;
-    Keys held, tool, dragging, selected, rebinding, pendingReplacement, assignmentKeyDown;
+    Keys tool, dragging, selected, rebinding, pendingReplacement, assignmentKeyDown;
     Keys aimKey = Keys.X, walkKey = Keys.ShiftKey, aimReleaseDown;
     PointF aimPosition;
     string SourceOrientation => frame != null && frame.Width > frame.Height ? "horizontal" : "vertical";
@@ -1209,12 +1244,18 @@ sealed class Viewer : Form, IMessageFilter
         AddViewerButton(commandsBar, new Button(), "Pantalla completa · F11", ToggleFullscreen, 184);
         AddViewerButton(commandsBar, keysButton, "Ocultar teclas · F1", ToggleMarkers, 143);
 
-        cameraSettings.Size = new Size(196, 164);
+        cameraSettings.Size = new Size(196, 202);
         cameraSettings.Margin = Padding.Empty;
         cameraSettings.Controls.Add(new Label { Text = "Sensibilidad del ratón", ForeColor = EditorWine,
                                                 Width = 188, Height = 23 });
         AddSensitivity("Horizontal", horizontal, 0.43m);
         AddSensitivity("Vertical", vertical, 0.15m);
+        AddViewerButton(cameraSettings, new Button(), "Perfil 0,43 / 0,15", () =>
+        {
+            horizontal.Value = 0.43m;
+            vertical.Value = 0.15m;
+            UpdateEditor("Perfil aplicado. Guarda con F5.");
+        }, 184);
         editor.Controls.Add(cameraSettings);
         AddEditorLabel(new Label(), "Agregar controles", 25, EditorInk, true);
         var tools = new FlowLayoutPanel { Width = 196, Height = 106, Margin = Padding.Empty };
@@ -1305,19 +1346,12 @@ sealed class Viewer : Form, IMessageFilter
             if (streamClock.ElapsedMilliseconds - lastAimAt < 80)
                 return;
             aimIdle.Stop();
-            if (held == Aim)
-                Lift();
-            if (!touching)
-                UpdateJoystick();
+            Lift(Aim);
         };
         walkTimer.Tick += (s, e) =>
         {
             walkTimer.Stop();
-            if (held == Walk)
-            {
-                Lift();
-                UpdateJoystick();
-            }
+            Lift(Walk);
         };
     }
 
@@ -1613,23 +1647,10 @@ sealed class Viewer : Form, IMessageFilter
                                 center.Y + (int)Math.Round(radius * y / length)), area);
     }
 
-    void SetContact(Keys owner, Point point)
-    {
-        bool move = touching && held == owner;
-        held = owner;
-        touching = true;
-        last = point;
-        Send((move ? "move " : "down ") + last.X + " " + last.Y, move);
-    }
-
     void StartMapped(Keys key)
     {
-        if (message != null || frame == null || (touching && held != Aim && held != Joystick))
-            return;
-        Lift();
-        SetContact(key, quick[key]);
-        if (key == Keys.LButton)
-            aimPosition = Marker(last, VideoRect(), rotation);
+        if (message == null && frame != null && !Down(key))
+            SetContact(key, quick[key]);
     }
 
     void UpdateJoystick()
@@ -1640,27 +1661,17 @@ sealed class Viewer : Form, IMessageFilter
         int y = (movement.Contains(Keys.S) ? 1 : 0) - (movement.Contains(Keys.W) ? 1 : 0);
         if (x == 0 && y == 0)
         {
-            if (held == Joystick)
-                Lift();
+            Lift(Joystick);
             return;
         }
-        if (touching && held != Aim && held != Joystick)
-            return;
         Rectangle area = VideoRect();
         Point origin = quick[Joystick];
         Point targetPoint = Hid(StickPoint(Marker(origin, area, rotation), x, y, area, MarkerScale(Joystick)),
                                 area, rotation);
-        if (held == Joystick)
-        {
+        if (Down(Joystick))
             SetContact(Joystick, targetPoint);
-            return;
-        }
-        Lift();
-        // Queue one ordered gesture. Only subsequent direction changes can be coalesced.
-        held = Joystick;
-        touching = true;
-        last = targetPoint;
-        Send("stick " + origin.X + " " + origin.Y + " " + last.X + " " + last.Y);
+        else
+            SetContact(Joystick, origin, targetPoint);
     }
 
     Point CursorCenter()
@@ -1673,8 +1684,8 @@ sealed class Viewer : Form, IMessageFilter
     {
         if (capture == cursorLocked)
             return;
-        if (capture && touching && held == Keys.None)
-            Lift();
+        if (capture)
+            Lift(Keys.None);
         UseRelativeMouse(capture);
         cursorLocked = capture;
         videoSurface.HidePointer = capture;
@@ -1687,8 +1698,10 @@ sealed class Viewer : Form, IMessageFilter
         }
         else
         {
-            if (held == Aim || held == Keys.LButton)
-                Lift();
+            Lift(Aim);
+            Lift(Keys.LButton);
+            Lift(Keys.RButton);
+            Lift(Keys.MButton);
             Cursor.Show();
             if (IsWindows && ContainsFocus && videoSurface.Bounds.Contains(PointToClient(Cursor.Position)))
                 SetWindowsCursor(videoSurface.Cursor.Handle);
@@ -1752,21 +1765,14 @@ sealed class Viewer : Form, IMessageFilter
     {
         if (!cursorLocked || !aiming || frame == null || message != null)
             return;
-        // The USB bridge has one contact. Don't let mouse motion cancel a held direction.
-        bool attack = held == Keys.LButton;
-        if (touching && held != Aim && !attack)
-            return;
-
         Rectangle area = VideoRect();
         Rectangle zone = AimArea(area);
-        // Drag the existing attack contact. Never jump across the screen to the camera marker.
-        if (attack && !zone.Contains(Marker(quick[Keys.LButton], area, rotation)))
-            zone = area;
-        if (!touching)
+        if (!Down(Aim))
         {
             Point origin = AimOrigin(area, zone);
             aimPosition = origin;
-            SetContact(Aim, Hid(origin, area, rotation));
+            if (!SetContact(Aim, Hid(origin, area, rotation)))
+                return;
         }
         // Linear distance independent of frame size, event batching and polling rate.
         float scale = Math.Max(area.Width, area.Height) / 1200f;
@@ -1774,13 +1780,11 @@ sealed class Viewer : Form, IMessageFilter
                               aimPosition.Y + dy * scale * (float)vertical.Value);
         PointF clipped = ClampAim(next, zone);
         MoveContact(clipped, area);
-        if (attack)
-            return;
         if (clipped != next)
         {
             // Start a new swipe immediately, carrying the overflow across the edge.
             // Never drag the live contact backwards through the game.
-            Lift();
+            Lift(Aim);
             var origin = AimOrigin(area, zone);
             SetContact(Aim, Hid(origin, area, rotation));
             MoveContact(ClampAim(new PointF(origin.X + (next.X - clipped.X),
@@ -1801,8 +1805,7 @@ sealed class Viewer : Form, IMessageFilter
     {
         aimPosition = point;
         Point contact = Hid(point, area, rotation);
-        if (contact != last)
-            SetContact(held, contact);
+        SetContact(Aim, contact);
     }
 
     internal static Point Marker(Point hid, Rectangle area, int turn)
@@ -2185,6 +2188,7 @@ sealed class Viewer : Form, IMessageFilter
             Point p = !editing && kv.Key == Aim ? AimOrigin(r, AimArea(r)) : Marker(kv.Value, r, rotation);
             int radius = MarkerRadius(kv.Key);
             Pen edge = editing && kv.Key == selected ? accent : outline;
+            Brush face = !editing && Down(kv.Key) ? Brushes.Turquoise : fill;
             if (kv.Key == Joystick)
             {
                 g.DrawEllipse(edge, p.X - radius, p.Y - radius, radius * 2, radius * 2);
@@ -2194,19 +2198,19 @@ sealed class Viewer : Form, IMessageFilter
                     g.FillEllipse(Brushes.Cyan, p.X - 3, p.Y - 3, 6, 6);
                 }
                 int offset = radius * 2 / 3, keyRadius = Math.Max(8, radius / 3);
-                DrawMarkerKey(g, Font, "W", new Point(p.X, p.Y - offset), keyRadius, fill, outline);
-                DrawMarkerKey(g, Font, "A", new Point(p.X - offset, p.Y), keyRadius, fill, outline);
-                DrawMarkerKey(g, Font, "S", new Point(p.X, p.Y + offset), keyRadius, fill, outline);
-                DrawMarkerKey(g, Font, "D", new Point(p.X + offset, p.Y), keyRadius, fill, outline);
+                DrawMarkerKey(g, Font, "W", new Point(p.X, p.Y - offset), keyRadius, movement.Contains(Keys.W) ? Brushes.Turquoise : fill, outline);
+                DrawMarkerKey(g, Font, "A", new Point(p.X - offset, p.Y), keyRadius, movement.Contains(Keys.A) ? Brushes.Turquoise : fill, outline);
+                DrawMarkerKey(g, Font, "S", new Point(p.X, p.Y + offset), keyRadius, movement.Contains(Keys.S) ? Brushes.Turquoise : fill, outline);
+                DrawMarkerKey(g, Font, "D", new Point(p.X + offset, p.Y), keyRadius, movement.Contains(Keys.D) ? Brushes.Turquoise : fill, outline);
             }
             else if (kv.Key == Aim || kv.Key == Keys.LButton)
             {
-                DrawMarkerKey(g, Font, kv.Key == Aim ? ShortcutLabel(aimKey) : "Clic", p, radius, fill, edge);
+                DrawMarkerKey(g, Font, kv.Key == Aim ? ShortcutLabel(aimKey) : "Clic", p, radius, face, edge);
                 g.DrawLine(edge, p.X - radius - 4, p.Y, p.X - radius + 4, p.Y);
                 g.DrawLine(edge, p.X + radius - 4, p.Y, p.X + radius + 4, p.Y);
             }
             else
-                DrawMarkerKey(g, Font, ControlLabel(kv.Key == Walk ? walkKey : kv.Key), p, radius, fill, edge);
+                DrawMarkerKey(g, Font, ControlLabel(kv.Key == Walk ? walkKey : kv.Key), p, radius, face, edge);
         }
         Point selectedPoint;
         if (editing && quick.TryGetValue(selected, out selectedPoint))
@@ -2445,7 +2449,7 @@ sealed class Viewer : Form, IMessageFilter
                     {
                         walkKeyDown = true;
                         StartMapped(Walk);
-                        if (held == Walk)
+                        if (Down(Walk))
                             walkTimer.Start();
                     }
                 }
@@ -2467,11 +2471,8 @@ sealed class Viewer : Form, IMessageFilter
             UpdateJoystick();
         if (e.KeyCode == walkKey)
             walkKeyDown = false;
-        if (held == e.KeyCode)
-        {
-            Lift();
-            UpdateJoystick();
-        }
+        if (CanTap(e.KeyCode))
+            Lift(e.KeyCode);
         if (pressed.Remove(Usage(e.KeyCode)))
             Send("keys " + String.Join(" ", pressed));
         base.OnKeyUp(e);

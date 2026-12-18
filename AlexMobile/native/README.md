@@ -26,3 +26,4 @@ wine64 check.exe red.hevc test.eld
 ```
 
 La prueba comprueba el color y el reescalado en modo CPU y automático, informa qué decodificador se usó y verifica los 1920 bytes de PCM. También puede ejecutarse directamente en Windows.
+El visor envía instantáneas de hasta cinco contactos. contacts.rs codifica los informes 0x09 del servicio 257. Referencia de protocolo https://github.com/doronz88/pymobiledevice3/blob/master/pymobiledevice3/remote/core_device/hid_service.py
