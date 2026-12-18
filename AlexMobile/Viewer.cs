@@ -39,6 +39,119 @@ sealed class Viewer : Form
     readonly Timer titleTimer = new Timer { Interval = 1000 };
     int images;
 
+    volatile string stage = "START", failure;
+    int attempts;
+    static string StageText(string code)
+    {
+        switch (code)
+        {
+        case "USB":
+            return "Buscando el iPhone en Dispositivos Apple…";
+        case "SESSION":
+            return "Comprobando la confianza y el modo desarrollador…";
+        case "SERVICE":
+            return "Iniciando el servicio de Apple en el iPhone…";
+        case "TUNNEL":
+            return "Conectando con los servicios del iPhone…";
+        case "DDI":
+            return "Preparando la imagen de desarrollo de Apple…\nMantén Internet conectado y el iPhone desbloqueado.";
+        case "DISPLAY":
+            return "Solicitando la pantalla y el audio al iPhone…";
+        default:
+            return null;
+        }
+    }
+    internal static string Explain(string code, string step)
+    {
+        string detail;
+        switch (code)
+        {
+        case "USB":
+            detail = "El motor no encontró el iPhone por USB. Comprueba si sigue en Dispositivos Apple.";
+            break;
+        case "MULTI":
+            detail = "Conecta un solo iPhone por USB.";
+            break;
+        case "LOST":
+            detail = "El iPhone dejó de aparecer en el servicio USB de Apple. Vuelve a conectarlo.";
+            break;
+        case "DEV":
+            detail = "El iPhone informa que el modo desarrollador está desactivado.\nActívalo en Ajustes → " +
+                     "Privacidad y seguridad. Reinicia y confirma la activación.";
+            break;
+        case "LOCK":
+            detail = "Apple rechazó la sesión. Desbloquea el iPhone y revisa el aviso de confianza.";
+            break;
+        case "PAIR":
+            detail = "Windows no pudo validar la confianza con este iPhone.\nAbre Dispositivos Apple, reconecta el " +
+                     "teléfono y acepta Confiar en tu PC.";
+            break;
+        case "TLS":
+            detail = "Falló la sesión segura con el iPhone. Vuelve a conectarlo y revisa Dispositivos Apple.";
+            break;
+        case "BUSY":
+            detail = "El iPhone está ocupado (9022). Cierra Cámara, Notas de Voz o la llamada activa.";
+            break;
+        case "IMAGE":
+            detail = "Falló la preparación de la imagen de desarrollo. Comprueba Internet y el modo desarrollador.";
+            break;
+        case "SERVICE":
+            detail = "Apple no inició el servicio de transmisión. Cierra otros visores y reconecta el iPhone.";
+            break;
+        case "TIME":
+            detail = "Se agotó el tiempo de espera del servicio de Apple.";
+            break;
+        case "PACKET":
+            detail = "El motor envió un paquete multimedia no válido.";
+            break;
+        case "VIDEO":
+            detail = "Falló el procesamiento de imagen. Vuelve a preparar el motor en Alex Mobile.";
+            break;
+        case "DLL":
+            detail = "No se pudo cargar el decodificador incluido. Pulsa Preparar esta PC.";
+            break;
+        case "ENGINE":
+            detail = "El proceso de transmisión terminó de forma inesperada.";
+            break;
+        default:
+            code = "STREAM";
+            detail = step == "DDI"       ? "No terminó la preparación de la imagen de desarrollo. Revisa Internet."
+                     : step == "DISPLAY" ? "El iPhone no completó la transmisión. Cierra otras apps de duplicación."
+                     : step == "SESSION" ? "No se completó la sesión segura con el iPhone."
+                     : step == "TUNNEL"  ? "No se completó el enlace con los servicios de desarrollo del iPhone."
+                     : step == "SERVICE" ? "No se completó el inicio del servicio de Apple."
+                                         : "El motor dejó de enviar datos antes de completar la sesión.";
+            break;
+        }
+        return "Alex Mobile   ·   " + code + " / " + step + "\n\n" + detail +
+               "\n\nCierra el visor y pulsa Iniciar transmisión para reintentar.";
+    }
+    void Diagnostic(string line)
+    {
+        if (line == null || closing)
+            return;
+        if (line == "HID")
+        {
+            sound = "Control USB no disponible";
+            return;
+        }
+        if (line.StartsWith("FAIL ", StringComparison.Ordinal))
+        {
+            failure = line.Substring(5);
+            return;
+        }
+        if (!line.StartsWith("STAGE ", StringComparison.Ordinal))
+            return;
+        var code = line.Substring(6);
+        var label = StageText(code);
+        if (label == null)
+            return;
+        stage = code;
+        if (code == "USB")
+            attempts++;
+        Report(label + (attempts > 1 ? "\nIntento " + attempts + " de 3" : ""));
+    }
+
     public Viewer()
     {
         Text = "Alex Mobile  ·  iPhone por USB";
@@ -95,11 +208,7 @@ sealed class Viewer : Form
             info.EnvironmentVariables.Remove("USBMUXD_SOCKET_ADDRESS");
             worker = Process.Start(info);
             worker.StandardInput.AutoFlush = true;
-            worker.ErrorDataReceived += (s, e) =>
-            {
-                if (e.Data == "HID")
-                    sound = "Control USB no disponible";
-            };
+            worker.ErrorDataReceived += (s, e) => Diagnostic(e.Data);
             worker.BeginErrorReadLine();
             titleTimer.Start();
             Task.Run((Action)ReadStream);
@@ -186,6 +295,7 @@ sealed class Viewer : Form
                     }
                     continue;
                 }
+                stage = "VIDEO";
                 int result = media_decode(video, data, data.Length, out w, out h);
                 if (result < 0)
                 {
@@ -232,16 +342,32 @@ sealed class Viewer : Form
                 }
             }
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            Report("Se interrumpió la conexión USB.\nRevisa el cable, la confianza y el modo desarrollador.\nCierra " +
-                   "este visor y vuelve a iniciar la transmisión.");
+            if (closing)
+                return;
+            string code;
+            if (ex is EndOfStreamException || ex is IOException && !(ex is InvalidDataException))
+            {
+                // Drain the asynchronous diagnostic channel before interpreting end of output.
+                if (worker.WaitForExit(1800))
+                    worker.WaitForExit();
+                code = failure ?? (worker.HasExited && worker.ExitCode != 0 ? "ENGINE" : "STREAM");
+            }
+            else if (ex is DllNotFoundException || ex is EntryPointNotFoundException)
+                code = "DLL";
+            else
+                code = ex is InvalidDataException ? "PACKET" : "VIDEO";
+            sound = "Sesión detenida";
+            Report(Explain(code, stage));
         }
         finally
         {
             output?.Dispose();
-            media_close(video);
-            media_close(audio);
+            if (video != IntPtr.Zero)
+                media_close(video);
+            if (audio != IntPtr.Zero)
+                media_close(audio);
             Send("stop");
         }
     }

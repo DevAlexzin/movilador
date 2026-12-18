@@ -1,4 +1,4 @@
-# Alex Mobile 1.5.0 · DevAlexzin
+# Alex Mobile 1.5.1 · DevAlexzin
 
 Aplicación independiente para ver y controlar un Android desde Windows 10 u 11 con .NET Framework 4.8. Usa [scrcpy 5.1 de Genymobile](https://github.com/Genymobile/scrcpy/releases/tag/v5.1) y ADB. El [motor USB incluido](native/README.md) para iOS 27 combina un visor de Alex Mobile, bibliotecas de iPhone Link y FFmpeg. Entre las alternativas se incluye [iMirror preview 1](https://github.com/phh235/iphone-mirror-windows/releases/tag/v0.1.0-preview.1), aplicación externa para Windows x64.
 
@@ -41,6 +41,19 @@ El contador opcional de **Vídeo y audio** se coloca abajo a la izquierda. Mide 
 6. En modo juego, elige la orientación y el tamaño definitivos, abre **Mapear teclas → Capturar pantalla** y mantén visible el visor sin superposiciones. La captura local incluye todo lo que se vea encima. Define puntos dentro del juego, guarda las teclas y pulsa **Activar teclas**. Vuelve al visor. Repite la captura si giras la imagen, cambias de tamaño o inicias otra sesión.
 
 Este modo no requiere LensLink ni WebDriverAgent. El mapeador experimental envía un gesto a la vez a la ventana capturada mientras está en primer plano. No permite mantener un joystick mientras se dispara. Desactívalo al salir del juego. El rendimiento depende de la CPU, del juego y del dispositivo. Falta validarlo con un iPhone físico. No se garantizan 60 FPS ni latencia cero.
+
+### Si el visor sigue en 0 FPS
+
+La versión 1.5.1 muestra la etapa actual y reintenta la conexión inicial hasta tres veces. Si el visor se detiene, anota el código que aparece antes de cerrarlo. No hace falta enviar identificadores del teléfono.
+
+| Código | Qué revisar |
+| --- | --- |
+| DEV | El iPhone informó que el modo desarrollador está desactivado. Actívalo, reinicia y confirma. |
+| PAIR o LOCK | Desbloquea el iPhone, abre Dispositivos Apple y confirma la confianza en tu PC. |
+| USB o LOST | Revisa que Dispositivos Apple siga mostrando un único iPhone conectado por cable. |
+| IMAGE o DDI | Comprueba la conexión a Internet para preparar la imagen de desarrollo. |
+| BUSY | Cierra Cámara y Notas de Voz o termina la llamada activa. |
+| STREAM | Anota también la etapa que aparece a la derecha. El motor no pudo precisar más la causa. |
 
 ### USB con audio mediante LensLink (experimental)
 

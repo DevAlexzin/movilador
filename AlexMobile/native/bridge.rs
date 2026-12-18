@@ -20,11 +20,30 @@ fn command(line:&str) {
     };
     if !physical_stream::enqueue_physical_hid_command(cmd) {eprintln!("HID");}
 }
+fn reason(error:&str)->&'static str {
+    let text=error.to_ascii_lowercase();
+    for (code,patterns) in [
+        ("DEV", &["developermodedisabled","developer mode is disabled"][..]),
+        ("BUSY", &["9022"]),
+        ("LOCK", &["passwordprotected","deviceislocked","device locked","userdeniedpairing"]),
+        ("PAIR", &["pairing record","invalidhostid","invalid host","invalidpairrecord","pairingdialogresponsepending"]),
+        ("TLS", &["schannel","tls handshake","initializesecuritycontext"]),
+        ("IMAGE", &["cryptex","developer disk image","imagedownload","personaliz","tss request"]),
+        ("LOST", &["device not found","usb iphone not found","usb tidak ditemukan"]),
+        ("TIME", &["timeout","timed out"]),
+        ("SERVICE", &["invalidservice","missing port in startservice","servicelimit"]),
+    ] {
+        if patterns.iter().any(|word|text.contains(word)){return code}
+    }
+    "STREAM"
+}
+
 fn main(){
-    let Ok(devices)=usbmux::list_connected_usb_devices(Duration::from_secs(3)) else {eprintln!("USB"); return};
+    std::panic::set_hook(Box::new(|_|eprintln!("FAIL ENGINE")));
+    let Ok(devices)=usbmux::list_connected_usb_devices(Duration::from_secs(3)) else {eprintln!("FAIL USB"); return};
     let mut usb=devices.iter().filter(|d|d.connection_type=="USB");
-    let Some(phone)=usb.next() else {eprintln!("USB");return};
-    if usb.next().is_some(){eprintln!("USB");return}
+    let Some(phone)=usb.next() else {eprintln!("FAIL USB");return};
+    if usb.next().is_some(){eprintln!("FAIL MULTI");return}
     let (tx,rx)=std::sync::mpsc::sync_channel(16);
     let _=physical_stream::ALEX_STREAM.set(tx);
     let _guard=mirror::LiveClientGuard::enter();
@@ -45,10 +64,11 @@ fn main(){
         }
         let _=quit.send(());
     });
+    physical_stream::set_active_session_device_identity(&phone.serial_udid,None,None,None);
     mirror::start_real_physical_usb_screen(&phone.serial_udid);
     while stop.recv_timeout(Duration::from_millis(300)).is_err(){
         match mirror::current_screen_phase().as_str(){
-            "error"|"idle"=>{eprintln!("STREAM");break},
+            "error"|"idle"=>{let detail=physical_stream::last_disconnect_reason().unwrap_or_default();eprintln!("FAIL {}",reason(&detail));break},
             _=>()
         }
     }

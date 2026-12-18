@@ -67,6 +67,9 @@ class Tests
             var corner=new System.Drawing.Point(12,22);
             Check(Viewer.Hid(corner,rect,0)==System.Drawing.Point.Empty &&
                   Viewer.Hid(corner,rect,1)==new System.Drawing.Point(0,65535),"coordenadas HID y giro");
+            Check(Viewer.Explain("DEV","SESSION").Contains("desactivado"),"diagnóstico de modo desarrollador");
+            Check(Viewer.Explain("BUSY","DISPLAY").Contains("9022"),"diagnóstico de pantalla ocupada");
+            Check(!Viewer.Explain("datos privados","USB").Contains("privados"),"sin datos brutos del dispositivo");
             bool audio;
             Check(Viewer.Packet(new MemoryStream(new byte[]{2,1,0,0,0,123}),out audio)[0]==123 && audio,"separación de audio");
             try { Viewer.Packet(new MemoryStream(new byte[]{1,0,0,0,2}),out audio); throw new Exception(); }

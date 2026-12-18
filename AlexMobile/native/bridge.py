@@ -38,3 +38,39 @@ p.write_text(s)
 s=p.read_text()
 replace('                    if let Some(any_usb) =', '                }\n                Err(e) => {\n                    last_err = format!("usbmuxd list:', '')
 p.write_text(s)
+
+# Only expose fixed diagnostics to the GUI. Do not print device IDs or pairing data.
+def patch(path, before, after):
+    file = Path(path)
+    text = file.read_text()
+    assert text.count(before)==(2 if before.startswith(("let info = proxy","let max_retries")) else 1), before
+    file.write_text(text.replace(before, after, 1))
+
+device = Path("crates/local/idevice/src")
+patch(device/"lib.rs",
+      'let _ = lockdown.start_session(pairing).await;',
+      '''if Self::service_name().ends_with("CoreDeviceProxy") {
+                    eprintln!("STAGE SESSION");
+                    lockdown.start_session(pairing).await?;
+                    if let Ok(false) = lockdown.get_developer_mode_status().await {
+                        return Err(IdeviceError::UnexpectedResponse("DeveloperModeDisabled".into()));
+                    }
+                } else {
+                    let _ = lockdown.start_session(pairing).await;
+                }''')
+patch(device/"lib.rs", 'let udid = lockdown', '''if Self::service_name().ends_with("CoreDeviceProxy") {
+                if pairing_opt.is_none() { return Err(IdeviceError::PairingRecordNotFound); }
+                eprintln!("STAGE SERVICE");
+            }
+            let udid = lockdown''')
+for mark in ['if let Some(sid) = resp.get("SessionID")','let port = resp\n                .get("Port")']:
+    patch(device/"services.rs",mark,'''if let Some(err) = resp.get("Error").and_then(|v| v.as_string()) {
+                return Err(IdeviceError::UnexpectedResponse(err.to_string()));
+            }
+            '''+mark)
+patch(p,'let clean_udid = sanitize_udid_label(&udid);','eprintln!("STAGE USB");\n    let clean_udid = sanitize_udid_label(&udid);')
+patch(p,'let info = proxy.tunnel_info().clone();','eprintln!("STAGE TUNNEL");\n    let info = proxy.tunnel_info().clone();')
+patch(p,'let mut rsd_hs = rsd_handshake_from_peer_info(&peer_info);','eprintln!("STAGE DDI");\n        let mut rsd_hs = rsd_handshake_from_peer_info(&peer_info);')
+patch(p,'let (_, dev_id_str) = new_random_uuid_bytes_and_str();','eprintln!("STAGE DISPLAY");\n    let (_, dev_id_str) = new_random_uuid_bytes_and_str();')
+patch(p,'let max_retries = if had_frames { 3 } else { 1 };','let max_retries = if had_frames { 3 } else { 2 };')
+patch(p,'if !sleep_interruptible(&stop, session_gen, 250) {','if !sleep_interruptible(&stop, session_gen, 900 * (attempt + 1) as u64) {')
