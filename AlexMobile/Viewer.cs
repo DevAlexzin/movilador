@@ -971,7 +971,8 @@ sealed class Viewer : Form, IMessageFilter
             Pick(e);
             return;
         }
-        if (mapActive && !typing && (!aiming || cursorLocked) &&
+        bool directPointer = !cursorLocked && quick.ContainsKey(Aim);
+        if (mapActive && !typing && !directPointer &&
             button != Keys.None && quick.ContainsKey(button))
         {
             StartMapped(button);
@@ -981,8 +982,13 @@ sealed class Viewer : Form, IMessageFilter
         }
         if (cursorLocked)
             return;
-        if (held == Keys.None && e.Button == MouseButtons.Left)
+        if (e.Button == MouseButtons.Left && (held == Keys.None || directPointer) &&
+            frame != null && message == null && VideoRect().Contains(e.Location))
+        {
+            if (held != Keys.None)
+                Lift();
             Contact(e.Location);
+        }
     }
     protected override void OnMouseMove(MouseEventArgs e)
     {
@@ -1018,8 +1024,11 @@ sealed class Viewer : Form, IMessageFilter
             UpdateJoystick();
             return;
         }
-        if (held == Keys.None && e.Button == MouseButtons.Left)
+        if (held == Keys.None && touching && e.Button == MouseButtons.Left)
+        {
             Lift();
+            UpdateJoystick();
+        }
     }
 
     static Keys MouseKey(MouseButtons button)
@@ -1548,6 +1557,8 @@ sealed class Viewer : Form, IMessageFilter
     {
         if (capture == cursorLocked)
             return;
+        if (capture && touching && held == Keys.None)
+            Lift();
         cursorLocked = capture;
         videoSurface.HidePointer = capture;
         if (capture)

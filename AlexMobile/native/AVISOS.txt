@@ -1,4 +1,4 @@
-Alex Mobile 1.5.12 · DevAlexzin
+Alex Mobile 1.5.13 · DevAlexzin
 
 AlexUSB.exe usa las bibliotecas de iPhone Link 5.1.0 de Kelvin Daniyar y colaboradores
 (https://github.com/kelvindaniyar/iphone-link) bajo GNU GPL v3.

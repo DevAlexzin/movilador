@@ -194,6 +194,8 @@ class Tests
             var area = viewer.VideoRect();
             place.Invoke(viewer, new object[] { Keys.F24, new Point(area.Left + 90, area.Top + 70) });
             place.Invoke(viewer, new object[] { Keys.F2, new Point(area.Left + 180, area.Top + 70) });
+            var firePoint = new Point(area.Left + 280, area.Top + 70);
+            place.Invoke(viewer, new object[] { Keys.LButton, firePoint });
             var special = new[] { Keys.ControlKey, Keys.Tab, Keys.F1 };
             for (int i = 0; i < special.Length; i++)
             {
@@ -228,6 +230,15 @@ class Tests
             }
             Check((Keys)held.GetValue(viewer) == Keys.F23, "Caminar toca el botón y devuelve el control a WASD");
             ViewerEvent(viewer, "OnKeyUp", new KeyEventArgs(Keys.W));
+            var locked = typeof(Viewer).GetField("cursorLocked", BindingFlags.Instance | BindingFlags.NonPublic);
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.C));
+            Check((bool)locked.GetValue(viewer), "capturar el cursor antes de pulsar X");
+            var click = new Point(viewer.VideoRect().Left + 20, viewer.VideoRect().Top + 20);
+            var last = typeof(Viewer).GetField("last", BindingFlags.Instance | BindingFlags.NonPublic);
+            ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, click.X, click.Y, 0));
+            Check((Keys)held.GetValue(viewer) == Keys.LButton && (Point)last.GetValue(viewer) == Viewer.Hid(firePoint, area, 0),
+                  "cursor capturado usa el disparo asignado");
+            ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, click.X, click.Y, 0));
             foreach (var pair in new[] { Tuple.Create(MouseButtons.Right, Keys.RButton),
                                          Tuple.Create(MouseButtons.Middle, Keys.MButton) })
             {
@@ -235,11 +246,21 @@ class Tests
                 Check((Keys)held.GetValue(viewer) == pair.Item2, "usar control con " + pair.Item1);
                 ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(pair.Item1, 1, area.Left + 10, area.Top + 10, 0));
             }
-            var locked = typeof(Viewer).GetField("cursorLocked", BindingFlags.Instance | BindingFlags.NonPublic);
-            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.C));
-            Check((bool)locked.GetValue(viewer), "capturar el cursor antes de pulsar X");
             FilterViewerKey(viewer, viewer, Keys.X);
             Check(!(bool)locked.GetValue(viewer), "X suelta el cursor");
+            FilterViewerKey(viewer, viewer, Keys.X, false);
+            Rectangle game = viewer.VideoRect();
+            click = new Point(game.Left + 20, game.Top + 20);
+            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.W));
+            ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, click.X, click.Y, 0));
+            Check((Keys)held.GetValue(viewer) == Keys.None && (Point)last.GetValue(viewer) == Viewer.Hid(click, game, 0),
+                  "cursor libre toca donde se hace clic incluso con WASD pulsado");
+            ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, click.X, click.Y, 0));
+            Check((Keys)held.GetValue(viewer) == Keys.F23, "soltar el clic devuelve el control a WASD");
+            ViewerEvent(viewer, "OnKeyUp", new KeyEventArgs(Keys.W));
+            FilterViewerKey(viewer, viewer, Keys.Tab);
+            Check((Keys)held.GetValue(viewer) == Keys.Tab, "las teclas asignadas funcionan con el cursor libre");
+            FilterViewerKey(viewer, viewer, Keys.Tab, false);
             viewer.Close();
         }
     }
