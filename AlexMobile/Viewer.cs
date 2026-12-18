@@ -11,10 +11,12 @@ using System.Threading.Tasks;
 
 namespace AlexMobile
 {
-sealed class Viewer : Form
+sealed class Viewer : Form, IMessageFilter
 {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     static extern IntPtr LoadLibraryEx(string path, IntPtr file, uint flags);
+    [DllImport("user32.dll", EntryPoint = "SetCursor")]
+    static extern IntPtr SetWindowsCursor(IntPtr cursor);
     [DllImport("AlexMedia.dll")]
     static extern IntPtr media_open(int audio);
     [DllImport("AlexMedia.dll")]
@@ -31,13 +33,31 @@ sealed class Viewer : Form
     static extern void sound_close(IntPtr player);
 
     readonly object sync = new object();
-    readonly Control videoSurface = new VideoSurface();
+    readonly VideoSurface videoSurface = new VideoSurface();
+    static readonly bool IsWindows = Environment.OSVersion.Platform == PlatformID.Win32NT;
     sealed class VideoSurface : Control
     {
+        public bool HidePointer { get; set; }
+
         public VideoSurface()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable |
+                     ControlStyles.StandardDoubleClick, true);
+            TabStop = false;
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            const int cursorMessage = 0x0020, clientArea = 1;
+            if (IsWindows && HidePointer && message.Msg == cursorMessage &&
+                (message.LParam.ToInt64() & 0xffff) == clientArea)
+            {
+                SetWindowsCursor(IntPtr.Zero);
+                message.Result = new IntPtr(1);
+                return;
+            }
+            base.WndProc(ref message);
         }
     }
     readonly object inputLock = new object();
@@ -205,7 +225,8 @@ sealed class Viewer : Form
             Text = "Alex Mobile   ·   USB   ·   " + count + " FPS   ·   " + (muted ? "Silencio" : sound) +
                    "   ·   " + videoBackend + " " + QualityLabels[quality] +
                    "   ·   F4 " + (mapActive ? "Pausar mapa" : "Activar mapa") +
-                   (aiming ? "   ·   Liberar cursor: " + ShortcutLabel(releaseKey) : "") +
+                   (aiming ? "   ·   Liberar cursor: " + ShortcutLabel(releaseKey) :
+                    mapActive && quick.ContainsKey(Aim) ? "   ·   Cámara: " + ShortcutLabel(aimKey) : "") +
                    "   ·   F10 Calidad";
             if (fullscreen || waiting)
                 videoSurface.Invalidate();
@@ -217,7 +238,7 @@ sealed class Viewer : Form
         videoSurface.Dock = DockStyle.Fill;
         videoSurface.BackColor = BackColor;
         videoSurface.Paint += PaintVideo;
-        videoSurface.MouseDown += (s, e) => OnMouseDown(InViewer(e));
+        videoSurface.MouseDown += (s, e) => { videoSurface.Focus(); OnMouseDown(InViewer(e)); };
         videoSurface.MouseMove += (s, e) => OnMouseMove(InViewer(e));
         videoSurface.MouseUp += (s, e) => OnMouseUp(InViewer(e));
         videoSurface.Resize += (s, e) => PositionProperties();
@@ -226,9 +247,20 @@ sealed class Viewer : Form
         properties.BringToFront();
         if (connect)
             Shown += (s, e) => Start();
+        Shown += (s, e) => Application.AddMessageFilter(this);
+        Disposed += (s, e) =>
+        {
+            Application.RemoveMessageFilter(this);
+            if (cursorLocked)
+            {
+                cursorLocked = false;
+                Cursor.Show();
+            }
+        };
         Deactivate += (s, e) =>
         {
             aimReleaseDown = Keys.None;
+            assignmentKeyDown = Keys.None;
             Release();
         };
         MouseCaptureChanged += (s, e) =>
@@ -1007,7 +1039,7 @@ sealed class Viewer : Form
     enum CameraShortcut { None, Toggle, Release }
     CameraShortcut choosingShortcut;
     Point? target;
-    Keys held, tool, dragging, selected, rebinding;
+    Keys held, tool, dragging, selected, rebinding, pendingReplacement, assignmentKeyDown;
     Keys aimKey = Keys.C, releaseKey = Keys.Escape, aimReleaseDown;
     PointF aimPosition;
     string SourceOrientation => frame != null && frame.Width > frame.Height ? "horizontal" : "vertical";
@@ -1198,7 +1230,7 @@ sealed class Viewer : Form
         bool command = parent == commandsBar;
         button.BackColor = command ? ControlColor : Color.FromArgb(228, 236, 234);
         button.ForeColor = command ? Color.White : EditorWine;
-        button.Click += (s, e) => { action(); ActiveControl = null; Focus(); };
+        button.Click += (s, e) => { action(); videoSurface.Focus(); };
         parent.Controls.Add(button);
     }
 
@@ -1229,6 +1261,7 @@ sealed class Viewer : Form
         tool = selected;
         target = null;
         rebinding = Keys.None;
+        pendingReplacement = Keys.None;
         choosingShortcut = CameraShortcut.None;
         UpdateEditor();
         videoSurface.Invalidate();
@@ -1312,6 +1345,7 @@ sealed class Viewer : Form
         {
             tool = Keys.None;
             rebinding = selected;
+            pendingReplacement = Keys.None;
             target = quick[selected];
             UpdateEditor("Pulsa la nueva tecla.");
             videoSurface.Invalidate();
@@ -1397,6 +1431,7 @@ sealed class Viewer : Form
         else
             releaseKey = key;
         SelectTool(Keys.None);
+        UpdateEditor(ShortcutLabel(key) + " asignada. Guarda para usarla en el juego.");
     }
 
     static Point Inside(Point p, Rectangle area)
@@ -1468,16 +1503,21 @@ sealed class Viewer : Form
         if (capture == cursorLocked)
             return;
         cursorLocked = capture;
+        videoSurface.HidePointer = capture;
         if (capture)
         {
             Cursor.Hide();
             Cursor.Position = PointToScreen(CursorCenter());
+            if (IsWindows)
+                SetWindowsCursor(IntPtr.Zero);
         }
         else
         {
             if (held == Aim)
                 Lift();
             Cursor.Show();
+            if (IsWindows && ContainsFocus && videoSurface.Bounds.Contains(PointToClient(Cursor.Position)))
+                SetWindowsCursor(videoSurface.Cursor.Handle);
         }
     }
 
@@ -1531,7 +1571,9 @@ sealed class Viewer : Form
     }
     static bool CanTap(Keys k)
     {
-        return Usage(k) != 0 && k != Keys.ShiftKey && k != Keys.Back;
+        return (Usage(k) != 0 && k != Keys.ShiftKey && k != Keys.Back) ||
+               (k >= Keys.NumPad0 && k <= Keys.NumPad9) ||
+               k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down;
     }
     void LoadQuick()
     {
@@ -1602,6 +1644,13 @@ sealed class Viewer : Form
     {
         if (!editing && (frame == null || message != null))
             return;
+        if (editing && !cancel && (target.HasValue || choosingShortcut != CameraShortcut.None))
+        {
+            UpdateEditor(choosingShortcut == CameraShortcut.None
+                ? "Pulsa una tecla para terminar, o Esc para cancelar la asignación."
+                : "Pulsa una tecla o vuelve a pulsar la opción para cancelar.");
+            return;
+        }
         Release();
         typing = false;
         try
@@ -1638,6 +1687,7 @@ sealed class Viewer : Form
             else
                 LoadQuick();
             SetEditing(!editing);
+            videoSurface.Focus();
         }
         catch (Exception)
         {
@@ -1690,6 +1740,12 @@ sealed class Viewer : Form
                 propertiesOpen = true;
                 Capture = true;
                 SelectTool(Keys.None);
+                if (e.Clicks >= 2 && CanTap(near))
+                {
+                    dragging = Keys.None;
+                    Capture = false;
+                    RebindSelected();
+                }
             }
             else
             {
@@ -1730,27 +1786,49 @@ sealed class Viewer : Form
 
     void AssignTap(Keys key)
     {
-        if (!target.HasValue || !CanTap(key))
+        if (!target.HasValue)
             return;
-        if ((quick.ContainsKey(key) && key != rebinding) ||
-            (quick.ContainsKey(Aim) && (key == aimKey || key == releaseKey)) ||
+        if (!CanTap(key))
+        {
+            pendingReplacement = Keys.None;
+            UpdateEditor("Elige una letra, un número, Espacio, Intro o una flecha.");
+            return;
+        }
+        if ((quick.ContainsKey(Aim) && (key == aimKey || key == releaseKey)) ||
             (quick.ContainsKey(Joystick) && DirectionKey(key)))
         {
-            UpdateEditor("Esa tecla ya está en uso. Pulsa otra tecla.");
+            pendingReplacement = Keys.None;
+            UpdateEditor("Esa tecla controla la cámara o WASD. Pulsa otra.");
+            return;
+        }
+        bool alreadyAssigned = key != rebinding && quick.ContainsKey(key);
+        if (alreadyAssigned && pendingReplacement != key)
+        {
+            pendingReplacement = key;
+            UpdateEditor(ShortcutLabel(key) + " ya está asignada. Púlsala otra vez para " +
+                         (rebinding == Keys.None ? "moverla aquí." : "intercambiar las dos teclas."));
             return;
         }
         if (rebinding != Keys.None)
         {
             int scale = MarkerScale(rebinding);
-            markerSizes.Remove(rebinding);
-            quick.Remove(rebinding);
-            if (scale != 100)
-                markerSizes[key] = scale;
+            if (alreadyAssigned)
+            {
+                quick[rebinding] = quick[key];
+                markerSizes[rebinding] = MarkerScale(key);
+            }
+            else
+            {
+                markerSizes.Remove(rebinding);
+                quick.Remove(rebinding);
+            }
+            markerSizes[key] = scale;
         }
         selected = key;
         propertiesOpen = true;
         quick[key] = target.Value;
         SelectTool(Keys.None);
+        UpdateEditor(ShortcutLabel(key) + " asignada. Pulsa Guardar para usarla en el juego.");
     }
     static string ControlLabel(Keys key)
     {
@@ -1759,6 +1837,10 @@ sealed class Viewer : Form
         if (key == Keys.LButton) return "Disparo";
         if (key == Keys.Space) return "Esp";
         if (key == Keys.Enter) return "Intro";
+        if (key == Keys.Left) return "←";
+        if (key == Keys.Right) return "→";
+        if (key == Keys.Up) return "↑";
+        if (key == Keys.Down) return "↓";
         return key >= Keys.D0 && key <= Keys.D9 ? ((char)key).ToString() : key.ToString();
     }
 
@@ -1872,7 +1954,7 @@ sealed class Viewer : Form
         Keys key = keyData & Keys.KeyCode;
         if (keyData == Keys.F6 || keyData == Keys.F5 || keyData == Keys.F10 || keyData == Keys.F11 ||
             (editing && (keyData == Keys.Delete || keyData == Keys.Escape ||
-                         (target.HasValue && keyData == Keys.Enter) ||
+                         (target.HasValue && keyData == key) ||
                          (choosingShortcut != CameraShortcut.None && (key == Keys.Menu || keyData == key)))) ||
             (!editing && (key == aimReleaseDown || (aiming && (key == Keys.Escape || key == releaseKey)) ||
                           (mapActive && !typing && keyData == aimKey && quick.ContainsKey(Aim)))))
@@ -1881,6 +1963,47 @@ sealed class Viewer : Form
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    public bool PreFilterMessage(ref Message message)
+    {
+        const int keyDown = 0x0100, keyUp = 0x0101, systemKeyDown = 0x0104, systemKeyUp = 0x0105;
+        bool down = message.Msg == keyDown || message.Msg == systemKeyDown;
+        if ((!down && message.Msg != keyUp && message.Msg != systemKeyUp) || !ContainsFocus)
+            return false;
+        Control source = Control.FromChildHandle(message.HWnd);
+        if (source != this && (source == null || !Contains(source)))
+            return false;
+
+        Keys key = (Keys)message.WParam.ToInt32() & Keys.KeyCode;
+        Keys modifiers = ModifierKeys;
+        if (key == assignmentKeyDown && key != Keys.None)
+        {
+            if (!down)
+                assignmentKeyDown = Keys.None;
+            return true;
+        }
+        if (editing && (target.HasValue || choosingShortcut != CameraShortcut.None))
+        {
+            if (!down || (key != Keys.Menu && (modifiers & (Keys.Control | Keys.Alt)) != 0) ||
+                key == Keys.F5 || key == Keys.F6 || key == Keys.F10 || key == Keys.F11 || key == Keys.F12)
+                return false;
+            assignmentKeyDown = key;
+            OnKeyDown(new KeyEventArgs(key | modifiers));
+            return true;
+        }
+
+        bool cameraKey = !editing && !typing && mapActive && quick.ContainsKey(Aim) &&
+                         ((key == aimKey && (!down || modifiers == Keys.None)) || key == aimReleaseDown ||
+                          (aiming && (key == releaseKey || key == Keys.Escape || key == Keys.Menu)));
+        if (!cameraKey)
+            return false;
+        var args = new KeyEventArgs(key | modifiers);
+        if (down)
+            OnKeyDown(args);
+        else
+            OnKeyUp(args);
+        return true;
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -1994,7 +2117,7 @@ sealed class Viewer : Form
         {
             if (aiming && e.KeyCode == Keys.Menu)
                 LockAimCursor(false);
-            else if (quick.ContainsKey(Aim) && e.KeyCode == aimKey)
+            else if (quick.ContainsKey(Aim) && e.KeyCode == aimKey && e.Modifiers == Keys.None)
             {
                 if (!aimToggleDown)
                     SetAim(!aiming);

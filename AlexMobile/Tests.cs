@@ -22,6 +22,13 @@ class Tests
         Application.DoEvents();
     }
 
+    static bool FilterViewerKey(Viewer viewer, Control source, Keys key, bool down = true, bool repeat = false)
+    {
+        var message = Message.Create(source.Handle, down ? 0x0100 : 0x0101, (IntPtr)(int)key,
+                                     repeat ? new IntPtr(0x40000000) : IntPtr.Zero);
+        return viewer.PreFilterMessage(ref message);
+    }
+
     static void TestLiveEditor()
     {
         using (var viewer = new Viewer(false, new Bitmap(360, 720)))
@@ -55,8 +62,23 @@ class Tests
             Point moved = new Point(marker.X - 38, marker.Y + 22);
             ViewerEvent(viewer, "OnMouseMove", new MouseEventArgs(MouseButtons.Left, 0, moved.X, moved.Y, 0));
             ViewerEvent(viewer, "OnMouseUp", new MouseEventArgs(MouseButtons.Left, 1, moved.X, moved.Y, 0));
-            properties.Controls.OfType<Button>().Single(b => b.Text == "Cambiar tecla").PerformClick();
-            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.E));
+            var rebind = properties.Controls.OfType<Button>().Single(b => b.Text == "Cambiar tecla");
+            rebind.PerformClick();
+            rebind.Focus();
+            Check(FilterViewerKey(viewer, rebind, Keys.E), "el editor recibe la tecla con el botón enfocado");
+            FilterViewerKey(viewer, surface, Keys.E, false);
+            Point other = new Point(landscape.Left + landscape.Width / 2, landscape.Bottom - 28);
+            ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, other.X, other.Y, 0));
+            Check(FilterViewerKey(viewer, surface, Keys.Space, true, true),
+                  "Espacio se asigna aunque WinForms marque la primera pulsación como repetida");
+            FilterViewerKey(viewer, surface, Keys.Space, false);
+            Point relocated = new Point(other.X + 50, other.Y);
+            ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, relocated.X, relocated.Y, 0));
+            FilterViewerKey(viewer, surface, Keys.Space);
+            FilterViewerKey(viewer, surface, Keys.Space, true, true);
+            FilterViewerKey(viewer, surface, Keys.Space, false);
+            FilterViewerKey(viewer, surface, Keys.Space);
+            FilterViewerKey(viewer, surface, Keys.Space, false);
             Point aim = viewer.PointToScreen(new Point(landscape.Left + landscape.Width / 4,
                                                        landscape.Top + landscape.Height / 4));
             var dragData = new DataObject("AlexMobile.USB.Control", ((int)Keys.F2).ToString());
@@ -71,26 +93,32 @@ class Tests
             releaseButton.PerformClick();
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.E));
             Check(releaseButton.Text.StartsWith("Pulsa"), "liberar cursor rechaza una tecla ya asignada");
-            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.Tab));
+            Check(FilterViewerKey(viewer, surface, Keys.Tab), "la tecla Tab se guarda en lugar de cambiar de foco");
+            FilterViewerKey(viewer, surface, Keys.Tab, false);
             Check(releaseButton.Text.EndsWith("Tab"), "elegir tecla para liberar el ratón");
             properties.Controls.OfType<Button>().Single(b => b.Text.StartsWith("Iniciar / detener")).PerformClick();
-            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.G));
+            FilterViewerKey(viewer, surface, Keys.G);
+            FilterViewerKey(viewer, surface, Keys.G, false);
             ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.F5));
             string path = Path.Combine(Engine.Root, "teclas-usb-vertical.txt");
             Point stored = Viewer.Hid(moved, landscape, 1);
             Check(!editor.Visible && File.ReadAllLines(path).Contains((int)Keys.E + "," + stored.X + "," + stored.Y),
                   "arrastrar, reasignar y guardar tras girar");
+            Point movedSpace = Viewer.Hid(relocated, landscape, 1);
+            Check(File.ReadAllLines(path).Contains((int)Keys.Space + "," + movedSpace.X + "," + movedSpace.Y),
+                  "una segunda pulsación mueve la tecla existente");
             string sizeEntry = "size," + (int)Keys.F2 + ",150";
             string releaseEntry = "release," + (int)Keys.Tab + ",0";
             Check(File.ReadAllLines(path).Contains(sizeEntry) && File.ReadAllLines(path).Contains(releaseEntry) &&
                   File.ReadAllLines(path).Contains("aimKey," + (int)Keys.G + ",0"),
                   "persistir tamaño y tecla de liberación");
             var cursorLocked = typeof(Viewer).GetField("cursorLocked", BindingFlags.Instance | BindingFlags.NonPublic);
-            ViewerEvent(viewer, "OnKeyDown", new KeyEventArgs(Keys.G));
-            Check((bool)cursorLocked.GetValue(viewer), "capturar el ratón con la tecla configurada");
-            Check((bool)processKey.Invoke(viewer, new object[] { new Message(), Keys.Tab }) &&
+            Check(FilterViewerKey(viewer, surface, Keys.G) &&
+                  (bool)cursorLocked.GetValue(viewer), "capturar y ocultar el ratón con la tecla guardada");
+            FilterViewerKey(viewer, surface, Keys.G, false);
+            Check(FilterViewerKey(viewer, surface, Keys.Tab) &&
                   !(bool)cursorLocked.GetValue(viewer), "liberar el ratón con la tecla configurada");
-            ViewerEvent(viewer, "OnKeyUp", new KeyEventArgs(Keys.Tab));
+            FilterViewerKey(viewer, surface, Keys.Tab, false);
             var overlay = commands.Controls.OfType<Button>().Single(b => b.Text == "Ocultar teclas · F1");
             overlay.PerformClick();
             Check(overlay.Text == "Mostrar teclas · F1", "mostrar y ocultar teclas desde la barra");
