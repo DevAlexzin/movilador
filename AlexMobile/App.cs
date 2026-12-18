@@ -17,7 +17,7 @@ public partial class Dashboard : Form
 {
     const string Repo = "https://github.com/DevAlexzin/movilador";
     const string ArtUrl = "https://cdn.imagetourls.com/uploads/tyImg/QaMsXKgT.jpg";
-    const string VersionNumber = "1.5.16";
+    const string VersionNumber = "1.5.17";
     static readonly Color Red = Color.FromArgb(211, 29, 57);
     Color bg, card, ink, dim, field;
     readonly string settings = Path.Combine(Engine.Root, "perfiles.xml"),

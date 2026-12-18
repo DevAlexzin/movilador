@@ -74,3 +74,9 @@ patch(p,'let mut rsd_hs = rsd_handshake_from_peer_info(&peer_info);','eprintln!(
 patch(p,'let (_, dev_id_str) = new_random_uuid_bytes_and_str();','eprintln!("STAGE DISPLAY");\n    let (_, dev_id_str) = new_random_uuid_bytes_and_str();')
 patch(p,'let max_retries = if had_frames { 3 } else { 1 };','let max_retries = if had_frames { 3 } else { 2 };')
 patch(p,'if !sleep_interruptible(&stop, session_gen, 250) {','if !sleep_interruptible(&stop, session_gen, 900 * (attempt + 1) as u64) {')
+
+# A joystick sequence remains pressed until the viewer sends an explicit up.
+patch(p,'''PhysicalHidCommand::TouchSequence { .. } => {
+                            TOUCH_CONTACT_DOWN.store(false, Ordering::SeqCst);''',
+        '''PhysicalHidCommand::TouchSequence { steps } => {
+                            TOUCH_CONTACT_DOWN.store(steps.last().map_or(false, |s| s.0), Ordering::SeqCst);''')

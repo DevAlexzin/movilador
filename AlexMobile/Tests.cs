@@ -244,28 +244,33 @@ class Tests
             viewer.AimDelta(-50000, 0);
             Check(Viewer.Marker((Point)last.GetValue(viewer), area, 0).X > center.X &&
                   (Keys)held.GetValue(viewer) == Keys.None, "un giro rápido no cruza a WASD");
-            Check(FilterViewerKey(viewer, viewer, Keys.W), "el filtro captura W");
-            Point stickContact = (Point)last.GetValue(viewer);
-            Check(stickContact.Y < 50000, "W avanza desde la primera pulsación");
-            viewer.AimDelta(400, 0);
-            Check((Keys)held.GetValue(viewer) == Keys.F23 && (Point)last.GetValue(viewer) == stickContact,
-                  "el ratón no cancela WASD");
-            timer.Restart();
-            while ((Point)last.GetValue(viewer) == stickContact && timer.ElapsedMilliseconds < 500)
+            var worker = typeof(Viewer).GetField("worker", BindingFlags.Instance | BindingFlags.NonPublic);
+            var queue = (System.Collections.Generic.LinkedList<string>)typeof(Viewer)
+                .GetField("commands", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(viewer);
+            using (var stub = new System.Diagnostics.Process())
             {
-                Application.DoEvents();
-                System.Threading.Thread.Sleep(10);
+                worker.SetValue(viewer, stub);
+                Check(FilterViewerKey(viewer, viewer, Keys.W), "el filtro captura W");
+                Point stickContact = (Point)last.GetValue(viewer);
+                Check(stickContact.Y < 50000, "W avanza desde la primera pulsación");
+                viewer.AimDelta(400, 0);
+                Check((Keys)held.GetValue(viewer) == Keys.F23 && (Point)last.GetValue(viewer) == stickContact,
+                      "el ratón no cancela WASD");
+                Check(queue.Single() == "stick 10000 50000 " + stickContact.X + " " + stickContact.Y,
+                      "W envía el centro y el destino en un único comando USB");
+                Check(FilterViewerKey(viewer, viewer, Keys.D) && ((Point)last.GetValue(viewer)).X > stickContact.X &&
+                      ((Point)last.GetValue(viewer)).Y < 50000, "W+D en diagonal");
+                FilterViewerKey(viewer, viewer, Keys.D, false);
+                FilterViewerKey(viewer, viewer, Keys.W, false);
+                Check(FilterViewerKey(viewer, viewer, Keys.A) && ((Point)last.GetValue(viewer)).X < stickContact.X, "A izquierda");
+                FilterViewerKey(viewer, viewer, Keys.A, false);
+                Check(FilterViewerKey(viewer, viewer, Keys.S) && ((Point)last.GetValue(viewer)).Y > 50000, "S retrocede");
+                FilterViewerKey(viewer, viewer, Keys.S, false);
+                Check((Keys)held.GetValue(viewer) == Keys.None, "se suelta el joystick al terminar WASD");
+                Check(queue.Last.Value.StartsWith("up ") && queue.Count(c => c.StartsWith("stick ")) == 3,
+                      "cambiar a diagonal conserva el contacto y soltar termina el gesto");
+                worker.SetValue(viewer, null);
             }
-            Check(((Point)last.GetValue(viewer)).Y < stickContact.Y, "W aumenta progresivamente el recorrido");
-            Check(FilterViewerKey(viewer, viewer, Keys.D) && ((Point)last.GetValue(viewer)).X > stickContact.X &&
-                  ((Point)last.GetValue(viewer)).Y < 50000, "W+D en diagonal");
-            FilterViewerKey(viewer, viewer, Keys.D, false);
-            FilterViewerKey(viewer, viewer, Keys.W, false);
-            Check(FilterViewerKey(viewer, viewer, Keys.A) && ((Point)last.GetValue(viewer)).X < stickContact.X, "A izquierda");
-            FilterViewerKey(viewer, viewer, Keys.A, false);
-            Check(FilterViewerKey(viewer, viewer, Keys.S) && ((Point)last.GetValue(viewer)).Y > 50000, "S retrocede");
-            FilterViewerKey(viewer, viewer, Keys.S, false);
-            Check((Keys)held.GetValue(viewer) == Keys.None, "se suelta el joystick al terminar WASD");
             ViewerEvent(viewer, "OnMouseDown", new MouseEventArgs(MouseButtons.Left, 1, click.X, click.Y, 0));
             Check((Keys)held.GetValue(viewer) == Keys.LButton && (Point)last.GetValue(viewer) == Viewer.Hid(firePoint, area, 0),
                   "cursor capturado usa el disparo asignado");
@@ -395,8 +400,8 @@ class Tests
                   "540p, 720p y nativo sin ampliar vídeo");
             var area = new System.Drawing.Rectangle(20, 40, 1000, 500);
             var center = new System.Drawing.Point(300, 300);
-            Check(Viewer.StickPoint(center, 0, -1, area) == new System.Drawing.Point(300, 265) &&
-                  Viewer.StickPoint(center, 1, -1, area) == new System.Drawing.Point(325, 275) &&
+            Check(Viewer.StickPoint(center, 0, -1, area) == new System.Drawing.Point(300, 250) &&
+                  Viewer.StickPoint(center, 1, -1, area) == new System.Drawing.Point(335, 265) &&
                   Viewer.StickPoint(area.Location, -1, -1, area) == area.Location,
                   "WASD diagonal y límites del vídeo");
             bool audio;

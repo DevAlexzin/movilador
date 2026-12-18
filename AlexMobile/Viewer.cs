@@ -275,7 +275,6 @@ sealed class Viewer : Form, IMessageFilter
             closing = true;
             titleTimer.Stop();
             aimIdle.Dispose();
-            joystickTimer.Dispose();
             walkTimer.Dispose();
             titleTimer.Dispose();
             Send("stop");
@@ -960,7 +959,6 @@ sealed class Viewer : Form, IMessageFilter
         if (!touching)
             return;
         aimIdle.Stop();
-        joystickTimer.Stop();
         walkTimer.Stop();
         held = Keys.None;
         touching = false;
@@ -1126,7 +1124,6 @@ sealed class Viewer : Form, IMessageFilter
     readonly Dictionary<Keys, int> markerSizes = new Dictionary<Keys, int>();
     readonly HashSet<Keys> movement = new HashSet<Keys>();
     readonly Timer aimIdle = new Timer { Interval = 95 };
-    readonly Timer joystickTimer = new Timer { Interval = 12 };
     readonly Timer walkTimer = new Timer { Interval = 55 };
     readonly FlowLayoutPanel commandsBar = new FlowLayoutPanel();
     readonly Panel editorHost = new Panel();
@@ -1145,7 +1142,7 @@ sealed class Viewer : Form, IMessageFilter
                           AccentColor = Color.FromArgb(113, 221, 246),
                           EditorPaper = Color.FromArgb(246, 249, 248), EditorInk = Color.FromArgb(32, 37, 41),
                           EditorWine = Color.FromArgb(104, 20, 54);
-    bool editing, mapActive, showMarkers = true, aiming, cursorLocked, joystickStarting, aimToggleDown;
+    bool editing, mapActive, showMarkers = true, aiming, cursorLocked, aimToggleDown;
     bool rotationReady, walkKeyDown;
     bool syncingMarkerSize, propertiesOpen;
     bool choosingShortcut;
@@ -1290,12 +1287,6 @@ sealed class Viewer : Form, IMessageFilter
             if (!touching)
                 UpdateJoystick();
         };
-        joystickTimer.Tick += (s, e) =>
-        {
-            joystickTimer.Stop();
-            joystickStarting = false;
-            UpdateJoystick();
-        };
         walkTimer.Tick += (s, e) =>
         {
             walkTimer.Stop();
@@ -1432,6 +1423,7 @@ sealed class Viewer : Form, IMessageFilter
         cameraSettings.Visible = selected == Aim;
         editorHint.Text = hint ?? (target.HasValue ? "Pulsa la tecla para asignar el toque."
                                    : tool != Keys.None ? "Haz clic en el centro de " + ControlLabel(tool) + "."
+                                   : quick.ContainsKey(Joystick) ? "Alinea el punto celeste de WASD con el centro del joystick."
                                    : "Arrastra un control al juego. Selecciona su marca para editarla.");
         PositionProperties();
     }
@@ -1571,7 +1563,7 @@ sealed class Viewer : Form, IMessageFilter
 
     internal static Point StickPoint(Point center, int x, int y, Rectangle area, int scale = 100)
     {
-        double radius = Math.Min(area.Width, area.Height) * 0.07 * scale / 100;
+        double radius = Math.Min(area.Width, area.Height) * 0.10 * scale / 100;
         double length = Math.Max(1, Math.Sqrt(x * x + y * y));
         return Inside(new Point(center.X + (int)Math.Round(radius * x / length),
                                 center.Y + (int)Math.Round(radius * y / length)), area);
@@ -1608,21 +1600,23 @@ sealed class Viewer : Form, IMessageFilter
                 Lift();
             return;
         }
-        if (!touching || held == Aim)
-        {
-            Lift();
-            SetContact(Joystick, quick[Joystick]);
-            joystickStarting = true;
-            joystickTimer.Start();
-        }
-        if (held != Joystick)
+        if (touching && held != Aim && held != Joystick)
             return;
         Rectangle area = VideoRect();
-        int radius = MarkerScale(Joystick);
-        if (joystickStarting)
-            radius = radius * 2 / 3;
-        Point point = StickPoint(Marker(quick[Joystick], area, rotation), x, y, area, radius);
-        SetContact(Joystick, Hid(point, area, rotation));
+        Point origin = quick[Joystick];
+        Point targetPoint = Hid(StickPoint(Marker(origin, area, rotation), x, y, area, MarkerScale(Joystick)),
+                                area, rotation);
+        if (held == Joystick)
+        {
+            SetContact(Joystick, targetPoint);
+            return;
+        }
+        Lift();
+        // Queue one ordered gesture. Only subsequent direction changes can be coalesced.
+        held = Joystick;
+        touching = true;
+        last = targetPoint;
+        Send("stick " + origin.X + " " + origin.Y + " " + last.X + " " + last.Y);
     }
 
     Point CursorCenter()
@@ -1698,7 +1692,10 @@ sealed class Viewer : Form, IMessageFilter
         Point center = CursorCenter();
         if (mouse == center)
             return;
-        Cursor.Position = PointToScreen(center);
+        Point screenCenter = PointToScreen(center);
+        if (Cursor.Position == screenCenter)
+            return; // Ignore queued synthetic moves after mouse capture changes.
+        Cursor.Position = screenCenter;
         if (!rawMouse)
             AimDelta(mouse.X - center.X, mouse.Y - center.Y);
     }
@@ -2132,6 +2129,11 @@ sealed class Viewer : Form, IMessageFilter
             if (kv.Key == Joystick)
             {
                 g.DrawEllipse(edge, p.X - radius, p.Y - radius, radius * 2, radius * 2);
+                if (editing)
+                {
+                    g.FillEllipse(Brushes.Black, p.X - 5, p.Y - 5, 10, 10);
+                    g.FillEllipse(Brushes.Cyan, p.X - 3, p.Y - 3, 6, 6);
+                }
                 int offset = radius * 2 / 3, keyRadius = Math.Max(8, radius / 3);
                 DrawMarkerKey(g, Font, "W", new Point(p.X, p.Y - offset), keyRadius, fill, outline);
                 DrawMarkerKey(g, Font, "A", new Point(p.X - offset, p.Y), keyRadius, fill, outline);
