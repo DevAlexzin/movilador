@@ -92,9 +92,10 @@ class Tests
             Check(gains.Length == 2 && gains.All(t => t.Visible && t.Bottom <= t.Parent.Height),
                   "ambos deslizadores caben en el panel");
             var options = editor.Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<CheckBox>()).ToArray();
-            Check(options.Length == 3 && options.All(o => o.Visible && o.Checked && o.Bottom <= o.Parent.Height),
+            Check(options.Length == 3 && options.All(o => o.Visible && o.Bottom <= o.Parent.Height),
                   "opciones de inversión y disparo visibles");
-            options[0].Checked = false;
+            Check(!options[0].Checked && !options[1].Checked && options[2].Checked, "ejes normales por defecto");
+            options[1].Checked = true;
             options[2].Checked = false;
             gains[0].Value = 120;
             gains[1].Value = 90;
@@ -304,11 +305,11 @@ class Tests
                 Check(!viewer.Down(Keys.F2), "el disparo toma el giro sin dejar la cámara pulsada");
                 viewer.AimDelta(55, 22);
                 Point dragged = viewer.PositionOf(Keys.LButton);
-                Check(dragged.X < fire.X && dragged.Y < fire.Y && viewer.Down(Keys.F23) && viewer.Down(Keys.Space),
-                      "invertir ambos ejes al disparar sin soltar salto ni WASD");
+                Check(dragged.X > fire.X && dragged.Y > fire.Y && viewer.Down(Keys.F23) && viewer.Down(Keys.Space),
+                      "mover a la derecha y abajo al disparar sin soltar salto ni WASD");
                 viewer.AimDelta(-110, -44);
-                Check(viewer.PositionOf(Keys.LButton).X > fire.X && viewer.PositionOf(Keys.LButton).Y > fire.Y,
-                      "invertir el recorrido del disparo en los dos ejes");
+                Check(viewer.PositionOf(Keys.LButton).X < fire.X && viewer.PositionOf(Keys.LButton).Y < fire.Y,
+                      "mover a la izquierda y arriba al disparar");
                 mouseUp.Invoke(viewer, new object[] { left });
                 var settings = viewer.Controls.OfType<Panel>().Single(c => c.Dock == DockStyle.Right)
                     .Controls.OfType<FlowLayoutPanel>().SelectMany(c => c.Controls.OfType<FlowLayoutPanel>())

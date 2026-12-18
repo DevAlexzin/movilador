@@ -1217,11 +1217,11 @@ sealed class Viewer : Form, IMessageFilter
     readonly FlowLayoutPanel cameraSettings = new FlowLayoutPanel();
     readonly CheckBox invertX = CameraOption("Invertir horizontal");
     readonly CheckBox invertY = CameraOption("Invertir vertical");
-    readonly CheckBox dragFire = CameraOption("Girar desde disparo");
+    readonly CheckBox dragFire = CameraOption("Girar desde disparo", true);
 
-    static CheckBox CameraOption(string label)
+    static CheckBox CameraOption(string label, bool enabledByDefault = false)
     {
-        return new CheckBox { Text = label, Checked = true, Width = 188, Height = 23,
+        return new CheckBox { Text = label, Checked = enabledByDefault, Width = 188, Height = 23,
                               ForeColor = EditorInk, Margin = new Padding(3, 1, 0, 1) };
     }
     readonly FlowLayoutPanel sizeSettings = new FlowLayoutPanel();
@@ -1907,7 +1907,8 @@ sealed class Viewer : Form, IMessageFilter
         walkKey = Keys.ShiftKey;
         horizontal.Value = 0.43m;
         vertical.Value = 0.15m;
-        invertX.Checked = invertY.Checked = dragFire.Checked = true;
+        invertX.Checked = invertY.Checked = false;
+        dragFire.Checked = true;
         string path = FindPreviousMap();
         if (!File.Exists(path))
             return;
